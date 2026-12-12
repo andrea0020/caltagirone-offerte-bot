@@ -33,15 +33,16 @@ with open(THRESHOLDS_PATH, "r", encoding="utf-8") as f:
 
 class OffertaItem(BaseModel):
     categoria: str = Field(description="DISPENSA | PASTA | CASA | DOLCI | VINI | ALTRO")
-    marca: str = Field(description="Marca del prodotto (es. Rummo, Barilla, Garofalo, Dash, Lavazza)")
+    marca: str = Field(description="Marca del prodotto (es. Rummo, Barilla, Garofalo, Dash, Lavazza, Mulino Bianco)")
     prodotto: str = Field(description="Nome principale del prodotto (es. Pasta di Semola, Olio Extra Vergine di Oliva)")
-    dettagli: Optional[str] = Field(default="", description="Specifiche su varianti, gusti, formati inclusi o caratteristiche (es. vari formati trafilati al bronzo, classico/decaffeinato)")
+    dettagli: Optional[str] = Field(default="", description="Specifiche su varianti, gusti, formati inclusi o caratteristiche")
     formato_valore: float = Field(description="Valore numerico del formato (es. 500 per 500g, 1 per 1L, 30 per 30 lavaggi)")
     formato_unita: str = Field(description="g | kg | ml | l | pz | lavaggi | rotoli")
     prezzo_promo: float = Field(description="Prezzo in offerta in euro")
-    prezzo_pieno_stimato: Optional[float] = Field(default=None, description="Prezzo originale barrato se visibile sul volantino")
-    sconto_dichiarato_perc: Optional[int] = Field(default=None, description="Percentuale sconto se indicata")
-    nota_confezione: Optional[str] = Field(default="", description="Condizioni o note (es. bipacco, solo con carta fedeltà, max 3 pezzi)")
+    prezzo_pieno_visibile: Optional[float] = Field(default=None, description="Prezzo originale barrato se stampato sul volantino")
+    prezzo_normale_mercato_stimato: Optional[float] = Field(default=None, description="Stima realistica del prezzo medio normale a scaffale in Italia per questo identico brand e formato")
+    sconto_dichiarato_perc: Optional[int] = Field(default=None, description="Percentuale sconto se indicata sul volantino")
+    nota_confezione: Optional[str] = Field(default="", description="Condizioni o note (es. bipacco, solo con app/carta fedeltà, max pezzi)")
 
 
 class VolantinoEstratto(BaseModel):
@@ -99,11 +100,28 @@ def genera_chiave_normalizzata(marca: str, prodotto: str, valore: float, unita: 
     return f"{m}_{p_slug}_{val_norm}{unita.lower()}_{prezzo_cent}"
 
 
+def calcola_sconto_reale(item: OffertaItem) -> int:
+    sconti = []
+    if item.sconto_dichiarato_perc and 0 < item.sconto_dichiarato_perc < 90:
+        sconti.append(item.sconto_dichiarato_perc)
+    if item.prezzo_pieno_visibile and item.prezzo_pieno_visibile > item.prezzo_promo:
+        sconti.append(round((1 - item.prezzo_promo / item.prezzo_pieno_visibile) * 100))
+    if item.prezzo_normale_mercato_stimato and item.prezzo_normale_mercato_stimato > item.prezzo_promo:
+        sconti.append(round((1 - item.prezzo_promo / item.prezzo_normale_mercato_stimato) * 100))
+    return max(sconti) if sconti else 0
+
+
 def valuta_convenienza(item: OffertaItem, prezzo_unit: float, unita_base: str, conn: sqlite3.Connection):
+    """
+    Restituisce (is_valido: bool, livello: int, motivo: str, is_minimo_storico: bool)
+    livello: 1 = SUPER AFFARE, 2 = BUONA OCCASIONE, 0 = SCARTATO
+    """
     marca_low = item.marca.lower().strip()
     prod_low = item.prodotto.lower().strip()
     cat = item.categoria.upper().strip()
     soglie = CONFIG["soglie_prezzo_unitario"]
+    min_buona = CONFIG["sconto_minimo_buona_occasione"]
+    min_super = CONFIG["sconto_minimo_super_affare"]
 
     cur = conn.cursor()
     chiave_base = f"{re.sub(r'[^a-z0-9]', '', marca_low)}_{cat}"
@@ -111,65 +129,83 @@ def valuta_convenienza(item: OffertaItem, prezzo_unit: float, unita_base: str, c
     row = cur.fetchone()
     min_storico = row[0] if row and row[0] else None
     is_minimo_storico = bool(min_storico and prezzo_unit <= min_storico)
+    sconto_eff = calcola_sconto_reale(item)
 
     if cat == "PASTA" or "pasta" in prod_low:
         is_premium = any(b in marca_low for b in CONFIG["marchi_pasta_premium"])
         if not is_premium:
             return False, 0, "Marca pasta non nella lista premium", False
-        if unita_base == "kg" and prezzo_unit <= soglie["PASTA_PREMIUM_KG"]:
-            return True, 1, f"Pasta di marca a {prezzo_unit:.2f} €/kg (soglia max {soglie['PASTA_PREMIUM_KG']} €/kg)", is_minimo_storico
-        return False, 0, f"Prezzo {prezzo_unit:.2f} €/kg superiore alla soglia di {soglie['PASTA_PREMIUM_KG']} €/kg", False
+        if unita_base == "kg":
+            if prezzo_unit <= 1.40:
+                return True, 1, f"Super prezzo pasta di marca: {prezzo_unit:.2f} €/kg", is_minimo_storico
+            if prezzo_unit <= soglie["PASTA_PREMIUM_KG"]:
+                return True, 2, f"Buon prezzo pasta di marca: {prezzo_unit:.2f} €/kg (soglia max {soglie['PASTA_PREMIUM_KG']} €/kg)", is_minimo_storico
+            return False, 0, f"Prezzo {prezzo_unit:.2f} €/kg sopra soglia di {soglie['PASTA_PREMIUM_KG']} €/kg", False
 
     if cat == "DISPENSA":
         if "olio" in prod_low and ("oliva" in prod_low or "evo" in prod_low) and unita_base == "l":
+            if prezzo_unit <= 7.80:
+                return True, 1, f"Super prezzo Olio EVO a {prezzo_unit:.2f} €/L", is_minimo_storico
             if prezzo_unit <= soglie["OLIO_EVO_L"]:
-                return True, 1, f"Olio EVO a {prezzo_unit:.2f} €/L", is_minimo_storico
+                return True, 2, f"Buon prezzo Olio EVO a {prezzo_unit:.2f} €/L", is_minimo_storico
             return False, 0, f"Olio EVO a {prezzo_unit:.2f} €/L (soglia max {soglie['OLIO_EVO_L']} €/L)", False
+
         if ("caffe" in prod_low or "caffè" in prod_low):
             if unita_base == "kg" and prezzo_unit <= soglie["CAFFE_MACINATO_KG"]:
-                return True, 1, f"Caffè a {prezzo_unit:.2f} €/kg", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 10.50 else 2
+                return True, lvl, f"Caffè in offerta a {prezzo_unit:.2f} €/kg", is_minimo_storico
             if unita_base == "pz" and prezzo_unit <= soglie["CAFFE_CAPSULA_PZ"]:
-                return True, 1, f"Capsule/Cialde a {prezzo_unit:.2f} €/pz", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 0.19 else 2
+                return True, lvl, f"Capsule/Cialde a {prezzo_unit:.2f} €/pz", is_minimo_storico
+
         if "tonno" in prod_low and unita_base == "kg":
             if prezzo_unit <= soglie["TONNO_KG"]:
-                return True, 1, f"Tonno a {prezzo_unit:.2f} €/kg", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 9.90 else 2
+                return True, lvl, f"Tonno in offerta a {prezzo_unit:.2f} €/kg", is_minimo_storico
             return False, 0, f"Tonno a {prezzo_unit:.2f} €/kg (soglia max {soglie['TONNO_KG']} €/kg)", False
+
         if "passata" in prod_low and unita_base == "kg":
             if prezzo_unit <= soglie["PASSATA_POMODORO_KG"]:
-                return True, 1, f"Passata a {prezzo_unit:.2f} €/kg", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 1.20 else 2
+                return True, lvl, f"Passata a {prezzo_unit:.2f} €/kg", is_minimo_storico
             return False, 0, f"Passata a {prezzo_unit:.2f} €/kg (soglia max {soglie['PASSATA_POMODORO_KG']} €/kg)", False
 
-        if (item.sconto_dichiarato_perc and item.sconto_dichiarato_perc >= 30) or is_minimo_storico:
-            return True, 1, f"Sconto dispensa -{item.sconto_dichiarato_perc or 30}%", is_minimo_storico
-        return False, 0, "Sconto dispensa inferiore al 30%", False
+        if sconto_eff >= min_super or is_minimo_storico:
+            return True, 1, f"Super sconto dispensa (-{sconto_eff}% vs prezzo medio)", is_minimo_storico
+        if sconto_eff >= min_buona:
+            return True, 2, f"Buona offerta dispensa (-{sconto_eff}% vs prezzo medio)", is_minimo_storico
+        return False, 0, f"Sconto dispensa ({sconto_eff}%) inferiore al {min_buona}%", False
 
     if cat == "CASA":
         if unita_base == "lavaggi":
             if prezzo_unit <= soglie["DETERSIVO_LAVATRICE_LAVAGGIO"]:
-                return True, 1, f"Detersivo a {prezzo_unit:.2f} €/lavaggio", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 0.15 else 2
+                return True, lvl, f"Detersivo a {prezzo_unit:.2f} €/lavaggio", is_minimo_storico
             return False, 0, f"Detersivo a {prezzo_unit:.2f} €/lavaggio (soglia max {soglie['DETERSIVO_LAVATRICE_LAVAGGIO']} €)", False
         if "lavastoviglie" in prod_low and unita_base == "pz":
             if prezzo_unit <= soglie["DETERSIVO_LAVASTOVIGLIE_PZ"]:
-                return True, 1, f"Tabs lavastoviglie a {prezzo_unit:.2f} €/pz", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 0.14 else 2
+                return True, lvl, f"Tabs lavastoviglie a {prezzo_unit:.2f} €/pz", is_minimo_storico
             return False, 0, f"Tabs a {prezzo_unit:.2f} €/pz (soglia max {soglie['DETERSIVO_LAVASTOVIGLIE_PZ']} €)", False
         if "carta igienica" in prod_low and unita_base == "rotoli":
             if prezzo_unit <= soglie["CARTA_IGIENICA_ROTOLO"]:
-                return True, 1, f"Carta igienica a {prezzo_unit:.2f} €/rotolo", is_minimo_storico
+                lvl = 1 if prezzo_unit <= 0.35 else 2
+                return True, lvl, f"Carta igienica a {prezzo_unit:.2f} €/rotolo", is_minimo_storico
             return False, 0, f"Carta igienica a {prezzo_unit:.2f} €/rotolo (soglia max {soglie['CARTA_IGIENICA_ROTOLO']} €)", False
-        if item.sconto_dichiarato_perc and item.sconto_dichiarato_perc >= 35:
-            return True, 1, f"Super offerta casa -{item.sconto_dichiarato_perc}%", is_minimo_storico
-        return False, 0, "Prodotto casa sotto soglia sconto", False
+        if sconto_eff >= min_super or is_minimo_storico:
+            return True, 1, f"Super offerta casa (-{sconto_eff}%)", is_minimo_storico
+        if sconto_eff >= min_buona:
+            return True, 2, f"Buona offerta casa (-{sconto_eff}%)", is_minimo_storico
+        return False, 0, f"Sconto casa ({sconto_eff}%) inferiore al {min_buona}%", False
 
     if cat in ("VINI", "DOLCI"):
-        sconto_calc = 0
-        if item.prezzo_pieno_stimato and item.prezzo_pieno_stimato > item.prezzo_promo:
-            sconto_calc = round((1 - item.prezzo_promo / item.prezzo_pieno_stimato) * 100)
-        sconto_eff = max(sconto_calc, item.sconto_dichiarato_perc or 0)
-        if sconto_eff >= CONFIG["sconto_minimo_percentuale_altre_categorie"] or is_minimo_storico:
-            return True, 2, f"Occasione {cat.title()} (-{sconto_eff}%)", is_minimo_storico
-        return False, 0, f"Sconto {cat.lower()} ({sconto_eff}%) inferiore al 30%", False
+        if sconto_eff >= min_super or is_minimo_storico:
+            return True, 1, f"Super occasione {cat.title()} (-{sconto_eff}%)", is_minimo_storico
+        if sconto_eff >= min_buona:
+            return True, 2, f"Buona occasione {cat.title()} (-{sconto_eff}%)", is_minimo_storico
+        return False, 0, f"Sconto {cat.lower()} ({sconto_eff}%) inferiore al {min_buona}%", False
 
-    return False, 0, "Categoria non prioritaria", False
+    return False, 0, "Categoria non monitorata", False
 
 
 def is_valid_flyer_pdf(url: str) -> bool:
@@ -178,6 +214,26 @@ def is_valid_flyer_pdf(url: str) -> bool:
         return False
     blacklist = ["privacy", "cookie", "regolamento", "bilancio", "codice", "informativa", "condizioni", "modello"]
     return not any(b in low for b in blacklist)
+
+
+def accetta_cookie(page):
+    selettori = [
+        "button:has-text('Accetta tutti')",
+        "button:has-text('Accetta tutto')",
+        "button:has-text('Accetta')",
+        "button:has-text('Acconsento')",
+        "#onetrust-accept-btn-handler",
+        ".iubenda-cs-accept-btn"
+    ]
+    for sel in selettori:
+        try:
+            btn = page.locator(sel).first
+            if btn.count() > 0 and btn.is_visible(timeout=800):
+                btn.click(timeout=1500)
+                page.wait_for_timeout(800)
+                break
+        except Exception:
+            pass
 
 
 def estrai_risorse_pagina(html_doc: str, base_url: str):
@@ -189,7 +245,7 @@ def estrai_risorse_pagina(html_doc: str, base_url: str):
         low = href.lower()
         if is_valid_flyer_pdf(href):
             pdfs.append(href)
-        elif any(k in low for k in ["volantino", "volantini", "sfoglia", "flyer"]) and href.startswith("http"):
+        elif any(k in low for k in ["volantino", "volantini", "sfoglia", "flyer", "m_sud"]) and href.startswith("http"):
             if href != base_url and "privacy" not in low and "cookie" not in low:
                 sub_links.append(href)
 
@@ -201,15 +257,96 @@ def estrai_risorse_pagina(html_doc: str, base_url: str):
             sub_links.append(src)
 
     for img in soup.find_all("img"):
-        src = img.get("data-src") or img.get("src") or ""
+        src = img.get("data-src") or img.get("data-original") or img.get("src") or ""
         full_src = urljoin(base_url, src.strip())
         low = full_src.lower()
         if full_src.startswith("http") and not low.endswith(".svg") and "logo" not in low and "icon" not in low:
-            if any(k in low for k in ["volantino", "flyer", "page", "offerte", "promo", "upload", "wp-content", "sfoglia"]):
+            if any(k in low for k in ["volantino", "flyer", "page", "offerte", "promo", "upload", "wp-content", "sfoglia", "pag"]):
                 images.append(full_src)
 
     testo = soup.get_text(" ", strip=True)[:10000]
     return list(dict.fromkeys(pdfs)), list(dict.fromkeys(sub_links)), list(dict.fromkeys(images)), testo
+
+
+def esplora_volantino_md(context, page) -> dict:
+    all_pdfs, all_imgs, all_texts, screenshots = [], [], [], []
+    md_urls = [
+        "https://www.mdspa.it/punti-vendita/Sicilia/CT-Catania/895-Caltagirone/",
+        "https://volantino.mdspa.it/m_sud_atm.html",
+        "https://volantino.mdspa.it/"
+    ]
+
+    flyer_viewer_url = None
+
+    for url in md_urls:
+        try:
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(2500)
+            accetta_cookie(page)
+            status = resp.status if resp else 0
+            print(f"[INFO] MD ({url}) -> HTTP {status}")
+
+            if status == 200:
+                if "volantino.mdspa.it" in page.url and len(page.content()) > 2000:
+                    flyer_viewer_url = page.url
+
+                pdfs, sub_links, imgs, txt = estrai_risorse_pagina(page.content(), page.url)
+                all_pdfs.extend(pdfs)
+                all_imgs.extend(imgs)
+                all_texts.append(txt)
+
+                for sub in sub_links:
+                    if "volantino.mdspa.it" in sub and not flyer_viewer_url:
+                        flyer_viewer_url = sub
+
+                if "895-Caltagirone" in url and not flyer_viewer_url:
+                    for label in ["Sfoglia il volantino", "Scarica il volantino", "Scopri le nostre offerte"]:
+                        loc = page.locator(f"a:has-text('{label}')").first
+                        if loc.count() > 0:
+                            href = loc.get_attribute("href")
+                            if href:
+                                full_href = urljoin(url, href)
+                                if ".pdf" in full_href.lower():
+                                    all_pdfs.append(full_href)
+                                elif "volantino.mdspa.it" in full_href:
+                                    flyer_viewer_url = full_href
+        except Exception as e:
+            print(f"[WARN] Errore MD ({url}): {e}")
+
+    if flyer_viewer_url:
+        try:
+            page.goto(flyer_viewer_url, wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_timeout(3000)
+            accetta_cookie(page)
+            screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
+            p_v, _, i_v, t_v = estrai_risorse_pagina(page.content(), page.url)
+            all_pdfs.extend(p_v)
+            all_imgs.extend(i_v)
+            all_texts.append(t_v)
+
+            sezioni_md = ["DISPENSA", "CURA CASA", "GRANDI MARCHE", "BEVANDE", "OFFERTE IMPERDIBILI"]
+            for sez in sezioni_md:
+                try:
+                    tab = page.locator(f"a:has-text('{sez}')").first
+                    if tab.count() > 0:
+                        tab.click(timeout=3000)
+                        page.wait_for_timeout(2200)
+                        screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
+                        _, _, i_s, t_s = estrai_risorse_pagina(page.content(), page.url)
+                        all_imgs.extend(i_s)
+                        all_texts.append(t_s)
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[WARN] Errore navigazione viewer MD ({flyer_viewer_url}): {e}")
+
+    return {
+        "supermercato": "MD",
+        "pdf_urls": list(dict.fromkeys(all_pdfs))[:2],
+        "page_images": list(dict.fromkeys(all_imgs))[:12],
+        "screenshots": screenshots[:6],
+        "html_snippet": "\n".join(all_texts)[:16000]
+    }
 
 
 def recupera_link_volantini_caltagirone() -> List[dict]:
@@ -217,10 +354,6 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
         ("ARD", [
             "https://www.arddiscount.it/volantino/",
             "https://www.arddiscount.it/punti-vendita/caltagirone/via-pietro-novelli-14/"
-        ]),
-        ("MD", [
-            "https://volantino.mdspa.it/",
-            "https://www.mdspa.it/volantino/"
         ]),
         ("DECO", [
             "https://supermercatideco.gruppoarena.it/volantini/",
@@ -242,6 +375,10 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
         )
         page = context.new_page()
 
+        md_data = esplora_volantino_md(context, page)
+        print(f"[INFO] MD: trovati {len(md_data['pdf_urls'])} PDF, {len(md_data['page_images'])} immagini, {len(md_data['screenshots'])} screenshot.")
+        risultati.append(md_data)
+
         for insegna, urls in fonti:
             all_pdfs, all_imgs, all_texts, screenshots = [], [], [], []
             visited = set()
@@ -261,6 +398,7 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
                 try:
                     resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
                     page.wait_for_timeout(3000)
+                    accetta_cookie(page)
                     status = resp.status if resp else 0
                     print(f"[INFO] {insegna} ({url}) -> HTTP {status}")
                     visited.add(url)
@@ -275,6 +413,7 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
                                         page.wait_for_timeout(2000)
                                     except Exception:
                                         pass
+                            screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
 
                         html_doc = page.content()
                         pdfs, sub_links, imgs, txt = estrai_risorse_pagina(html_doc, url)
@@ -293,8 +432,6 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
                                         all_pdfs.extend(p2)
                                         all_imgs.extend(i2)
                                         all_texts.append(t2)
-                                        if "volantino.mdspa.it" in sub or "sfoglia" in sub:
-                                            screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
                                 except Exception:
                                     pass
                 except Exception as e:
@@ -330,16 +467,18 @@ def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: L
     Sei un analista esperto di GDO italiana in Sicilia (Caltagirone, CAP 95041).
     Analizza il volantino/materiale promozionale del supermercato {supermercato}.
     Estrai TUTTI i prodotti in offerta appartenenti alle seguenti categorie:
-    - PASTA (solo marchi famosi: Barilla, De Cecco, Garofalo, Rummo, Voiello, La Molisana, Divella, Armando)
-    - DISPENSA (olio EVO, caffè, tonno, passata di pomodoro, legumi, conserve, farina, zucchero, latte UHT)
-    - CASA (detersivi lavatrice, lavastoviglie, ammorbidente, carta igienica, asciugatutto)
-    - DOLCI (biscotti di marca, merendine, cioccolato, creme spalmabili, panettoni/colombe)
-    - VINI (vini DOC/DOCG/IGT siciliani e nazionali, spumanti, prosecco)
+    - PASTA (solo marchi famosi: Barilla, De Cecco, Garofalo, Rummo, Voiello, La Molisana, Divella, Armando, Granoro)
+    - DISPENSA (olio EVO, caffè, tonno, passata di pomodoro, sughi pronti, legumi, conserve, farina, zucchero, latte UHT, riso, condimenti)
+    - CASA (detersivi lavatrice, lavastoviglie, ammorbidente, carta igienica, asciugatutto, sgrassatori, candeggina)
+    - DOLCI (biscotti, frollini, merendine, cioccolato, creme spalmabili, colombe/panettoni, gelato confezionato)
+    - VINI (vini DOC/DOCG/IGT siciliani e nazionali, spumanti, prosecco, amari/liquori)
 
     Ignora prodotti freschi deperibili (ortofrutta sfusa, macelleria banco taglio, pescheria).
-    Per ogni prodotto indica anche 'dettagli' (varianti, formati, gusti o caratteristiche) e 'nota_confezione' (es. bipacco, solo con app/carta fedeltà, max pezzi).
-    Calcola con precisione formato_valore e formato_unita (es. 500 g -> formato_valore: 500, formato_unita: "g").
-    Se nel materiale fornito non sono presenti offerte di prodotti con prezzi specifici, restituisci una lista offerte vuota.
+    Per OGNI prodotto:
+    1. Indica 'dettagli' (varianti, formati, gusti o caratteristiche) e 'nota_confezione' (es. bipacco, solo con app/carta fedeltà).
+    2. Se sul volantino è stampato un prezzo barrato, inseriscilo in 'prezzo_pieno_visibile'.
+    3. Compila SEMPRE 'prezzo_normale_mercato_stimato' con una stima realistica del prezzo medio normale a scaffale in Italia per quello stesso brand e formato (es. Pasta Rummo 500g = 1.45 €, Olio EVO 1L = 11.90 €, Dash 30 lavaggi = 7.90 €), così da poter calcolare lo sconto reale anche quando il volantino non lo stampa.
+    4. Calcola con precisione formato_valore e formato_unita (es. 500 g -> formato_valore: 500, formato_unita: "g").
     """
 
     contenuti = [prompt]
@@ -366,8 +505,8 @@ def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: L
         contenuti.append(types.Part.from_bytes(data=sc, mime_type="image/jpeg"))
         allegati_visivi += 1
 
-    if allegati_visivi == 0:
-        for img_url in immagini_urls[:8]:
+    if allegati_visivi == 0 or supermercato == "MD":
+        for img_url in immagini_urls[:10]:
             try:
                 r = requests.get(img_url, headers=headers, timeout=12)
                 ct = r.headers.get("Content-Type", "")
@@ -420,10 +559,16 @@ def invia_notifica_telegram(schede_aggregate: List[dict], stato_supermercati: Li
     blocco_corrente = header
 
     if not schede_aggregate:
-        blocco_corrente += "ℹ️ Nessun prodotto oggi scende sotto le soglie di vero affare impostate.\n\n"
+        blocco_corrente += "ℹ️ Nessun prodotto oggi scende sotto le soglie di convenienza impostate.\n\n"
     else:
         for idx_item, s in enumerate(schede_aggregate, start=1):
-            badge_min = "🔥 <b>MINIMO STORICO!</b>\n" if s["minimo_storico"] else ""
+            if s["minimo_storico"]:
+                badge_top = "🔥 <b>MINIMO STORICO!</b>\n"
+            elif s["priorita"] == 1:
+                badge_top = "⭐ <b>SUPER AFFARE</b>\n"
+            else:
+                badge_top = "✅ <b>BUONA OCCASIONE</b>\n"
+
             supermercati_str = " + ".join([f"<b>{html.escape(sup)}</b>" for sup in s["supermercati"]])
             marca_esc = html.escape(s["marca"].upper())
             prod_esc = html.escape(s["prodotto"])
@@ -439,18 +584,20 @@ def invia_notifica_telegram(schede_aggregate: List[dict], stato_supermercati: Li
             riga_dettagli = f"📝 <i>{' • '.join(dettagli_parts)}</i>\n" if dettagli_parts else ""
 
             prezzo_pieno_str = ""
-            if s.get("prezzo_pieno") and s["prezzo_pieno"] > s["prezzo_promo"]:
-                sconto_pct = round((1 - s["prezzo_promo"] / s["prezzo_pieno"]) * 100)
-                prezzo_pieno_str = f" (anziché <s>{s['prezzo_pieno']:.2f} €</s>, <b>-{sconto_pct}%</b>)"
+            rif_prezzo = s.get("prezzo_pieno")
+            if rif_prezzo and rif_prezzo > s["prezzo_promo"]:
+                sconto_pct = round((1 - s["prezzo_promo"] / rif_prezzo) * 100)
+                etichetta_rif = "anziché" if s.get("prezzo_pieno_certo") else "media scaffale"
+                prezzo_pieno_str = f" ({etichetta_rif} <s>{rif_prezzo:.2f} €</s>, <b>-{sconto_pct}%</b>)"
 
             riga = (
-                f"{badge_min}"
+                f"{badge_top}"
                 f"<b>{idx_item}. {marca_esc} — {prod_esc}</b> ({form_esc})\n"
                 f"{riga_dettagli}"
                 f"💶 Prezzo: <b>{s['prezzo_promo']:.2f} €</b>{prezzo_pieno_str}\n"
                 f"⚖️ Prezzo unitario: <b>{s['prezzo_unitario']:.2f} €/{s['unita_base']}</b>\n"
                 f"🏪 Supermercato: {supermercati_str}\n"
-                f"✅ Valutazione: {motivo_esc}\n"
+                f"💡 Valutazione: {motivo_esc}\n"
                 f"📅 Validità: {val_esc}\n"
                 f"────────────────────\n"
             )
@@ -532,6 +679,9 @@ def main():
                     continue
 
                 num_accettati += 1
+                prezzo_rif = item.prezzo_pieno_visibile or item.prezzo_normale_mercato_stimato
+                prezzo_certo = bool(item.prezzo_pieno_visibile and item.prezzo_pieno_visibile > item.prezzo_promo)
+
                 if chiave not in schede_map:
                     schede_map[chiave] = {
                         "id": chiave,
@@ -542,7 +692,8 @@ def main():
                         "nota_confezione": item.nota_confezione or "",
                         "formato": formato_str,
                         "prezzo_promo": item.prezzo_promo,
-                        "prezzo_pieno": item.prezzo_pieno_stimato,
+                        "prezzo_pieno": prezzo_rif,
+                        "prezzo_pieno_certo": prezzo_certo,
                         "prezzo_unitario": p_unit,
                         "unita_base": u_base,
                         "supermercati": [insegna],
@@ -555,6 +706,7 @@ def main():
                     if insegna not in schede_map[chiave]["supermercati"]:
                         schede_map[chiave]["supermercati"].append(insegna)
                     schede_map[chiave]["minimo_storico"] = schede_map[chiave]["minimo_storico"] or is_min
+                    schede_map[chiave]["priorita"] = min(schede_map[chiave]["priorita"], priorita)
 
         stato_supermercati.append({
             "supermercato": insegna,
@@ -578,7 +730,7 @@ def main():
         "totale_offerte": len(schede_ordinate),
         "stato_supermercati": stato_supermercati,
         "offerte": schede_ordinate,
-        "scartati": scartati_list[:80]
+        "scartati": scartati_list[:100]
     }
     with open(DOCS_DIR / "offerte.json", "w", encoding="utf-8") as f:
         json.dump(output_dashboard, f, ensure_ascii=False, indent=2)

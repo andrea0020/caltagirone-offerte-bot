@@ -64,14 +64,14 @@
 
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-3" id="kpi-cards">
       <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Vere Occasioni</p>
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Occasioni Attive</p>
         <p id="kpi-deals" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
-        <p class="text-xs text-emerald-600 font-medium mt-0.5">Sotto soglia convenienza</p>
+        <p class="text-xs text-emerald-600 font-medium mt-0.5">Super affari + buone offerte</p>
       </div>
       <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Minimi Storici</p>
-        <p id="kpi-records" class="text-2xl font-extrabold text-rose-600 mt-1">0</p>
-        <p class="text-xs text-slate-500 mt-0.5">Miglior prezzo registrato</p>
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Super Affari (≥30%)</p>
+        <p id="kpi-records" class="text-2xl font-extrabold text-amber-600 mt-1">0</p>
+        <p class="text-xs text-slate-500 mt-0.5">Sotto soglia top o minimo</p>
       </div>
       <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
         <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Multi-Insegna</p>
@@ -89,7 +89,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">1. Scegli i Supermercati &amp; Modalità Vista</h2>
-          <p class="text-xs text-slate-400">Seleziona i punti vendita da includere e scegli se vedere i singoli prodotti o raggrupparli per insegna</p>
+          <p class="text-xs text-slate-400">Attiva o escludi i negozi del tuo giro spesa e alterna tra vista singola o raggruppata per insegna</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -121,13 +121,17 @@
         </div>
 
         <div class="flex flex-col sm:flex-row gap-2">
+          <select id="tier-select" onchange="renderOffers()" class="text-xs font-semibold border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:border-emerald-500">
+            <option value="all">Livello: Tutte le occasioni (≥20%)</option>
+            <option value="super">Solo Super Affari (≥30% / Top)</option>
+          </select>
           <select id="sort-select" onchange="renderOffers()" class="text-xs font-semibold border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:border-emerald-500">
             <option value="priority">Ordina: Priorità &amp; Convenienza</option>
             <option value="unit_asc">Ordina: Prezzo Unitario (€/kg o €/L)</option>
             <option value="price_asc">Ordina: Prezzo più basso (€)</option>
           </select>
           <div class="relative">
-            <input type="text" id="search-input" oninput="renderOffers()" placeholder="Cerca Rummo, Dash, olio..." class="text-xs font-medium border border-slate-200 rounded-xl pl-8 pr-3 py-2 bg-slate-50 focus:bg-white focus:outline-none focus:border-emerald-500 w-full sm:w-56" />
+            <input type="text" id="search-input" oninput="renderOffers()" placeholder="Cerca Rummo, Dash, olio..." class="text-xs font-medium border border-slate-200 rounded-xl pl-8 pr-3 py-2 bg-slate-50 focus:bg-white focus:outline-none focus:border-emerald-500 w-full sm:w-48" />
             <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
           </div>
         </div>
@@ -140,7 +144,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 class="text-sm font-bold text-slate-900">Diagnostica Volantini &amp; Prodotti Scartati</h3>
-          <p class="text-xs text-slate-500">Verifica i prodotti rilevati nei volantini ma esclusi perché sopra la soglia di prezzo</p>
+          <p class="text-xs text-slate-500">Verifica i prodotti rilevati nei volantini ma esclusi perché lo sconto reale era inferiore al 20%</p>
         </div>
         <button onclick="toggleDiscarded()" id="btn-discarded" class="text-xs font-bold px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">Mostra scartati (0)</button>
       </div>
@@ -237,7 +241,7 @@
         allDiscarded = data.scartati || [];
         scanStatuses = data.stato_supermercati || [];
 
-        document.getElementById("last-update").textContent = `Aggiornato: ${data.ultimo_aggiornamento} • ${allOffers.length} occasioni certificate`;
+        document.getElementById("last-update").textContent = `Aggiornato: ${data.ultimo_aggiornamento} • ${allOffers.length} occasioni rilevate`;
         updateKPIs();
         renderStoreCards();
         renderOffers();
@@ -266,7 +270,7 @@
 
     function updateKPIs() {
       document.getElementById("kpi-deals").textContent = allOffers.length;
-      document.getElementById("kpi-records").textContent = allOffers.filter(o => o.minimo_storico).length;
+      document.getElementById("kpi-records").textContent = allOffers.filter(o => o.priorita === 1 || o.minimo_storico).length;
       document.getElementById("kpi-multi").textContent = allOffers.filter(o => o.supermercati.length > 1).length;
     }
 
@@ -277,7 +281,7 @@
         const meta = storeMeta[s];
         const st = scanStatuses.find(x => x.supermercato === s);
         const countDeals = allOffers.filter(o => o.supermercati.includes(s)).length;
-        const readInfo = st ? (st.prodotti_letti > 0 ? `${st.prodotti_letti} letti` : "Nessun PDF") : "";
+        const readInfo = st ? (st.prodotti_letti > 0 ? `${st.prodotti_letti} letti` : "Volantino non letto") : "";
 
         return `
           <button onclick="toggleStore('${s}')" class="text-left p-3 rounded-xl border transition flex flex-col justify-between ${active ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'}">
@@ -351,13 +355,15 @@
     function getFilteredOffers() {
       const query = document.getElementById("search-input").value.toLowerCase().trim();
       const sortMode = document.getElementById("sort-select").value;
+      const tierMode = document.getElementById("tier-select").value;
 
       let filtered = allOffers.filter(o => {
         const matchStore = o.supermercati.some(s => selectedStores.has(s));
         const matchCat = selectedCategory === "ALL" || o.categoria === selectedCategory;
+        const matchTier = tierMode === "all" || o.priorita === 1 || o.minimo_storico;
         const textBlob = `${o.marca} ${o.prodotto} ${o.dettagli || ""}`.toLowerCase();
         const matchQuery = !query || textBlob.includes(query);
-        return matchStore && matchCat && matchQuery;
+        return matchStore && matchCat && matchTier && matchQuery;
       });
 
       if (sortMode === "unit_asc") {
@@ -376,17 +382,20 @@
       }).join(" ");
 
       const multiBadge = o.supermercati.length > 1
-        ? `<span class="text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">Match ${o.supermercati.length} Negozi</span>`
+        ? `<span class="text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">Match ${o.supermercati.length}</span>`
         : "";
-      const minBadge = o.minimo_storico
+      const tierBadge = o.minimo_storico
         ? `<span class="text-[10px] font-extrabold uppercase tracking-wide text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">Minimo Storico</span>`
-        : "";
+        : (o.priorita === 1
+            ? `<span class="text-[10px] font-extrabold uppercase tracking-wide text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">Super Affare</span>`
+            : `<span class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Buona Offerta</span>`);
 
       let fullPriceHtml = "";
       if (o.prezzo_pieno && o.prezzo_pieno > o.prezzo_promo) {
         const pct = Math.round((1 - o.prezzo_promo / o.prezzo_pieno) * 100);
+        const titleHint = o.prezzo_pieno_certo ? "Prezzo barrato su volantino" : "Prezzo medio stimato a scaffale";
         fullPriceHtml = `
-          <span class="text-xs text-slate-400 line-through">${o.prezzo_pieno.toFixed(2).replace('.', ',')} €</span>
+          <span title="${titleHint}" class="text-xs text-slate-400 line-through">${o.prezzo_pieno.toFixed(2).replace('.', ',')} €</span>
           <span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">-${pct}%</span>
         `;
       }
@@ -401,7 +410,7 @@
           <div>
             <div class="flex items-center justify-between gap-2 mb-2.5">
               <span class="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">${catLabels[o.categoria] || o.categoria}</span>
-              <div class="flex gap-1 flex-wrap justify-end">${minBadge}${multiBadge}</div>
+              <div class="flex gap-1 flex-wrap justify-end">${tierBadge}${multiBadge}</div>
             </div>
 
             <h3 class="text-base font-extrabold text-slate-900 leading-snug">${o.marca} — ${o.prodotto}</h3>
