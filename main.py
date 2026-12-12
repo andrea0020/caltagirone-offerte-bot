@@ -2,6 +2,7 @@ import os
 import json
 import re
 import sqlite3
+from urllib.parse import urljoin
 from datetime import datetime, date
 from pathlib import Path
 from typing import List, Optional
@@ -10,10 +11,12 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
+from playwright.sync_api import sync_playwright
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "data"
@@ -100,7 +103,7 @@ def valuta_convenienza(item: OffertaItem, prezzo_unit: float, unita_base: str, c
 
     cur = conn.cursor()
     chiave_base = f"{re.sub(r'[^a-z0-9]', '', marca_low)}_{cat}"
-    cur.execute("SELECT MIN(prezzo_unitario), AVG(prezzo_unitario) FROM storico WHERE chiave_prodotto LIKE ?", (f"{chiave_base}%",))
+    cur.execute("SELECT MIN(prezzo_unitario) FROM storico WHERE chiave_prodotto LIKE ?", (f"{chiave_base}%",))
     row = cur.fetchone()
     min_storico = row[0] if row and row[0] else None
     is_minimo_storico = bool(min_storico and prezzo_unit <= min_storico)
@@ -151,56 +154,130 @@ def valuta_convenienza(item: OffertaItem, prezzo_unit: float, unita_base: str, c
     return False, 0, "Sotto soglia convenienza", False
 
 
+def estrai_risorse_pagina(html: str, base_url: str):
+    soup = BeautifulSoup(html, "html.parser")
+    pdfs = []
+    sub_links = []
+    images = []
+
+    for a in soup.find_all("a", href=True):
+        href = urljoin(base_url, a["href"].strip())
+        low = href.lower()
+        if ".pdf" in low:
+            pdfs.append(href)
+        elif any(k in low for k in ["volantino", "volantini", "sfoglia", "offerte", "flyer"]) and href.startswith("http"):
+            if href != base_url:
+                sub_links.append(href)
+
+    for iframe in soup.find_all("iframe", src=True):
+        src = urljoin(base_url, iframe["src"].strip())
+        if ".pdf" in src.lower():
+            pdfs.append(src)
+        elif src.startswith("http"):
+            sub_links.append(src)
+
+    for img in soup.find_all("img"):
+        src = img.get("data-src") or img.get("src") or ""
+        full_src = urljoin(base_url, src.strip())
+        low = full_src.lower()
+        if full_src.startswith("http") and not low.endswith(".svg") and "logo" not in low and "icon" not in low:
+            if any(k in low for k in ["volantino", "flyer", "page", "offerte", "promo", "upload", "wp-content"]):
+                images.append(full_src)
+
+    testo = soup.get_text(" ", strip=True)[:10000]
+    return list(dict.fromkeys(pdfs)), list(dict.fromkeys(sub_links)), list(dict.fromkeys(images)), testo
+
+
 def recupera_link_volantini_caltagirone() -> List[dict]:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "it-IT,it;q=0.9"
-    }
-    risultati = []
     fonti = [
-        ("ARD", ["https://www.promoqui.it/caltagirone/ard-discount", "https://www.tiendeo.it/caltagirone/ard-discount"]),
-        ("MD", ["https://www.promoqui.it/caltagirone/md-discount", "https://www.tiendeo.it/caltagirone/md-discount"]),
-        ("DECO", ["https://www.promoqui.it/caltagirone/deco", "https://www.tiendeo.it/caltagirone/deco"]),
-        ("SUPERCONVENIENTE", ["https://www.promoqui.it/caltagirone/superconveniente", "https://superconveniente.gruppoarena.it/punti-vendita/superconveniente-ct-939/"])
+        ("ARD", [
+            "https://www.arddiscount.it/punti-vendita/caltagirone/via-pietro-novelli-14/",
+            "https://www.arddiscount.it/punti-vendita/catania/"
+        ]),
+        ("MD", [
+            "https://www.mdspa.it/punti-vendita/Sicilia/CT-Catania/895-Caltagirone/",
+            "https://www.mdspa.it/volantino/"
+        ]),
+        ("DECO", [
+            "https://supermercatideco.gruppoarena.it/punti-vendita/superstore-deco-ct-947/",
+            "https://supermercatideco.gruppoarena.it/volantini/"
+        ]),
+        ("SUPERCONVENIENTE", [
+            "https://superconveniente.gruppoarena.it/punti-vendita/superconveniente-ct-939/",
+            "https://superconveniente.gruppoarena.it/volantini/"
+        ])
     ]
 
-    for insegna, urls in fonti:
-        immagini = []
-        testo_raccolto = []
-        for url in urls:
-            try:
-                resp = requests.get(url, headers=headers, timeout=15)
-                print(f"[INFO] {insegna} ({url}) -> HTTP {resp.status_code}")
-                if resp.status_code == 200:
-                    soup = BeautifulSoup(resp.text, "html.parser")
-                    for img in soup.find_all("img"):
-                        src = img.get("data-src") or img.get("src") or ""
-                        if any(k in src.lower() for k in ["volantino", "flyer", "page", "offerte", "promo"]) and src.startswith("http"):
-                            immagini.append(src)
-                    testo_raccolto.append(soup.get_text(" ", strip=True)[:8000])
-            except Exception as e:
-                print(f"[WARN] Errore scraping {insegna} ({url}): {e}")
+    risultati = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
+            locale="it-IT"
+        )
+        page = context.new_page()
 
-        if immagini or testo_raccolto:
+        for insegna, urls in fonti:
+            all_pdfs, all_imgs, all_texts = [], [], []
+            visited = set()
+
+            for url in urls:
+                try:
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                    page.wait_for_timeout(2500)
+                    status = resp.status if resp else 0
+                    print(f"[INFO] {insegna} ({url}) -> HTTP {status}")
+                    visited.add(url)
+                    if status == 200:
+                        html = page.content()
+                        pdfs, sub_links, imgs, txt = estrai_risorse_pagina(html, url)
+                        all_pdfs.extend(pdfs)
+                        all_imgs.extend(imgs)
+                        all_texts.append(txt)
+
+                        for sub in sub_links[:2]:
+                            if sub not in visited:
+                                visited.add(sub)
+                                try:
+                                    r2 = page.goto(sub, wait_until="domcontentloaded", timeout=20000)
+                                    page.wait_for_timeout(2000)
+                                    if r2 and r2.status == 200:
+                                        p2, _, i2, t2 = estrai_risorse_pagina(page.content(), sub)
+                                        all_pdfs.extend(p2)
+                                        all_imgs.extend(i2)
+                                        all_texts.append(t2)
+                                except Exception:
+                                    pass
+                except Exception as e:
+                    print(f"[WARN] Errore browser {insegna} ({url}): {e}")
+
+            pdfs_unici = list(dict.fromkeys(all_pdfs))[:2]
+            imgs_uniche = list(dict.fromkeys(all_imgs))[:10]
+            print(f"[INFO] {insegna}: trovati {len(pdfs_unici)} PDF e {len(imgs_uniche)} immagini volantino.")
+
             risultati.append({
                 "supermercato": insegna,
-                "page_images": list(dict.fromkeys(immagini))[:12],
-                "html_snippet": "\n".join(testo_raccolto)[:14000]
+                "pdf_urls": pdfs_unici,
+                "page_images": imgs_uniche,
+                "html_snippet": "\n".join(all_texts)[:14000]
             })
+
+        browser.close()
 
     return risultati
 
 
-def analizza_con_gemini(supermercato: str, immagini_urls: List[str], testo_pagina: str) -> Optional[VolantinoEstratto]:
+def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: List[str], testo_pagina: str) -> Optional[VolantinoEstratto]:
     if not GEMINI_API_KEY:
         print("[ERR] GEMINI_API_KEY mancante.")
         return None
 
     client = genai.Client(api_key=GEMINI_API_KEY)
+    headers = {"User-Agent": "Mozilla/5.0"}
 
     prompt = f"""
     Sei un analista esperto di GDO italiana in Sicilia (Caltagirone, CAP 95041).
-    Analizza il materiale promozionale del supermercato {supermercato}.
+    Analizza il volantino/materiale promozionale del supermercato {supermercato}.
     Estrai TUTTI i prodotti in offerta appartenenti alle seguenti categorie:
     - PASTA (solo marchi famosi: Barilla, De Cecco, Garofalo, Rummo, Voiello, La Molisana, Divella, Armando)
     - DISPENSA (olio EVO, caffè, tonno, passata di pomodoro, legumi, conserve, farina, zucchero, latte UHT)
@@ -210,27 +287,40 @@ def analizza_con_gemini(supermercato: str, immagini_urls: List[str], testo_pagin
 
     Ignora prodotti freschi deperibili (ortofrutta sfusa, macelleria banco taglio, pescheria).
     Calcola con precisione formato_valore e formato_unita (es. 500 g -> formato_valore: 500, formato_unita: "g").
-    Se nel testo o nelle immagini non ci sono offerte di prodotti specifiche, restituisci una lista offerte vuota.
+    Se nel materiale fornito non sono presenti offerte di prodotti con prezzi specifici, restituisci una lista offerte vuota.
     """
 
     contenuti = [prompt]
+    allegati_multimodali = 0
 
-    for img_url in immagini_urls[:8]:
+    for pdf_url in pdf_urls[:2]:
         try:
-            r = requests.get(img_url, timeout=10)
-            if r.status_code == 200 and "image" in r.headers.get("Content-Type", ""):
-                contenuti.append(
-                    types.Part.from_bytes(data=r.content, mime_type=r.headers.get("Content-Type", "image/jpeg"))
-                )
-        except Exception:
-            pass
+            r = requests.get(pdf_url, headers=headers, timeout=20)
+            if r.status_code == 200 and len(r.content) < 18_000_000:
+                contenuti.append(types.Part.from_bytes(data=r.content, mime_type="application/pdf"))
+                allegati_multimodali += 1
+                print(f"[INFO] {supermercato}: allegato PDF ({round(len(r.content)/1024)} KB)")
+        except Exception as e:
+            print(f"[WARN] Download PDF fallito ({pdf_url}): {e}")
+
+    if allegati_multimodali == 0:
+        for img_url in immagini_urls[:8]:
+            try:
+                r = requests.get(img_url, headers=headers, timeout=12)
+                ct = r.headers.get("Content-Type", "")
+                if r.status_code == 200 and "image" in ct and len(r.content) > 15000:
+                    mime = ct.split(";")[0].strip()
+                    contenuti.append(types.Part.from_bytes(data=r.content, mime_type=mime))
+                    allegati_multimodali += 1
+            except Exception:
+                pass
 
     if testo_pagina:
-        contenuti.append(f"Testo estratto dalla pagina offerte:\n{testo_pagina}")
+        contenuti.append(f"Testo pagina web:\n{testo_pagina}")
 
     try:
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=contenuti,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -301,7 +391,7 @@ def main():
 
     for v in volantini:
         insegna = v["supermercato"]
-        estratto = analizza_con_gemini(insegna, v["page_images"], v["html_snippet"])
+        estratto = analizza_con_gemini(insegna, v["pdf_urls"], v["page_images"], v["html_snippet"])
         if not estratto:
             continue
 
