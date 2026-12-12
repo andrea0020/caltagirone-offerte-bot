@@ -1,0 +1,67 @@
+{
+  "ultimo_aggiornamento": "12/12/2026 07:00 (Dati Demo Iniziali)",
+  "citta": "Caltagirone (95041)",
+  "totale_offerte": 4,
+  "offerte": [
+    {
+      "id": "rummo_spaghetti_500g_69",
+      "categoria": "PASTA",
+      "marca": "Rummo",
+      "prodotto": "Pasta di Semola Formati Vari",
+      "formato": "500 g",
+      "prezzo_promo": 0.69,
+      "prezzo_unitario": 1.38,
+      "unita_base": "kg",
+      "supermercati": ["MD", "SUPERCONVENIENTE"],
+      "priorita": 1,
+      "motivo": "Pasta di marca a 1.38 €/kg (soglia <= 1.38 €/kg)",
+      "minimo_storico": true,
+      "valido_fino": "2026-12-20"
+    },
+    {
+      "id": "lavazza_qualita_rossa_500g_449",
+      "categoria": "DISPENSA",
+      "marca": "Lavazza",
+      "prodotto": "Caffè Qualità Rossa Bipacco",
+      "formato": "500 g",
+      "prezzo_promo": 4.49,
+      "prezzo_unitario": 8.98,
+      "unita_base": "kg",
+      "supermercati": ["DECO", "ARD"],
+      "priorita": 1,
+      "motivo": "Caffè a 8.98 €/kg (sconto reale ~38%)",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-18"
+    },
+    {
+      "id": "dash_pods_30lavaggi_429",
+      "categoria": "CASA",
+      "marca": "Dash",
+      "prodotto": "Ecodosi Pods Lavatrice",
+      "formato": "30 lavaggi",
+      "prezzo_promo": 4.29,
+      "prezzo_unitario": 0.14,
+      "unita_base": "lavaggi",
+      "supermercati": ["SUPERCONVENIENTE"],
+      "priorita": 1,
+      "motivo": "Detersivo a 0.14 €/lavaggio",
+      "minimo_storico": true,
+      "valido_fino": "2026-12-22"
+    },
+    {
+      "id": "donnafugata_anthilia_750ml_890",
+      "categoria": "VINI",
+      "marca": "Donnafugata",
+      "prodotto": "Anthìlia Sicilia DOC Bianco",
+      "formato": "750 ml",
+      "prezzo_promo": 8.90,
+      "prezzo_unitario": 11.87,
+      "unita_base": "l",
+      "supermercati": ["DECO"],
+      "priorita": 2,
+      "motivo": "Occasione Vini (-34% vs media enoteca)",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-24"
+    }
+  ]
+}

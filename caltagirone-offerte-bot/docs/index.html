@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar Offerte Caltagirone — ARD, MD, Decò, SuperConveniente</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+    .card-checked { opacity: 0.6; border-color: #10b981 !important; background-color: #ecfdf5 !important; }
+  </style>
+</head>
+<body class="text-slate-800 pb-24">
+
+  <!-- Header -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+    <div class="max-w-5xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="bg-emerald-500 text-slate-950 text-xs font-bold px-2 py-0.5 rounded uppercase tracking-wider">CAP 95041</span>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight">Radar Occasioni Caltagirone</h1>
+        </div>
+        <p id="last-update" class="text-xs text-slate-400 mt-0.5">Caricamento aggiornamento...</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <button onclick="toggleCartDrawer()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg transition flex items-center gap-2 shadow">
+          <span>Lista Spesa</span>
+          <span id="cart-count" class="bg-slate-900 text-emerald-400 text-xs font-bold px-2 py-0.5 rounded-full">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 pt-6">
+
+    <!-- Filtri Supermercati (Modalità Giro Spesa) -->
+    <section class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm mb-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Filtra per Supermercato (Giro Spesa)</span>
+        <button onclick="resetStores()" class="text-xs text-emerald-600 hover:underline font-medium">Seleziona tutti</button>
+      </div>
+      <div class="flex flex-wrap gap-2" id="store-filters">
+        <button data-store="ARD" onclick="toggleStore('ARD')" class="store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900">ARD Discount</button>
+        <button data-store="MD" onclick="toggleStore('MD')" class="store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900">MD</button>
+        <button data-store="DECO" onclick="toggleStore('DECO')" class="store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900">Decò</button>
+        <button data-store="SUPERCONVENIENTE" onclick="toggleStore('SUPERCONVENIENTE')" class="store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900">SuperConveniente</button>
+      </div>
+
+      <!-- Filtri Categoria & Ricerca -->
+      <div class="mt-4 pt-4 border-t border-slate-100 flex flex-col sm:flex-row gap-3 justify-between">
+        <div class="flex flex-wrap gap-1.5" id="cat-filters">
+          <button data-cat="ALL" onclick="setCategory('ALL')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white">Tutte</button>
+          <button data-cat="PASTA" onclick="setCategory('PASTA')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Pasta Marca</button>
+          <button data-cat="DISPENSA" onclick="setCategory('DISPENSA')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Dispensa</button>
+          <button data-cat="CASA" onclick="setCategory('CASA')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Cura Casa</button>
+          <button data-cat="DOLCI" onclick="setCategory('DOLCI')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Dolci</button>
+          <button data-cat="VINI" onclick="setCategory('VINI')" class="cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Vini</button>
+        </div>
+        <input type="text" id="search-input" oninput="renderOffers()" placeholder="Cerca marca o prodotto..." class="text-sm border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:border-emerald-500 w-full sm:w-60" />
+      </div>
+    </section>
+
+    <!-- Griglia Schede Offerte -->
+    <div id="offers-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+  </main>
+
+  <!-- Drawer Lista della Spesa -->
+  <div id="cart-drawer" class="fixed inset-0 bg-slate-900/50 z-40 hidden justify-end">
+    <div class="bg-white w-full max-w-md h-full shadow-2xl p-5 flex flex-col justify-between overflow-y-auto">
+      <div>
+        <div class="flex items-center justify-between pb-4 border-b border-slate-200">
+          <h2 class="text-lg font-bold text-slate-900">La tua Lista Spesa</h2>
+          <button onclick="toggleCartDrawer()" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+        </div>
+        <div id="cart-items" class="mt-4 space-y-3"></div>
+      </div>
+      <div class="pt-4 border-t border-slate-200 mt-6">
+        <div class="flex justify-between text-base font-bold mb-3">
+          <span>Totale Stimato:</span>
+          <span id="cart-total" class="text-emerald-600">0,00 €</span>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="copyListText()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold py-2.5 rounded-lg">Copia per WhatsApp</button>
+          <button onclick="clearCart()" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-600 hover:bg-slate-100">Svuota</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allOffers = [];
+    let selectedStores = new Set(["ARD", "MD", "DECO", "SUPERCONVENIENTE"]);
+    let selectedCategory = "ALL";
+    let cart = JSON.parse(localStorage.getItem("caltagirone_cart") || "[]");
+
+    const storeColors = {
+      "ARD": "bg-amber-100 text-amber-800 border-amber-300",
+      "MD": "bg-yellow-100 text-yellow-900 border-yellow-300",
+      "DECO": "bg-red-100 text-red-800 border-red-300",
+      "SUPERCONVENIENTE": "bg-blue-100 text-blue-800 border-blue-300"
+    };
+
+    async function loadOffers() {
+      try {
+        const res = await fetch("offerte.json?t=" + Date.now());
+        const data = await res.json();
+        allOffers = data.offerte || [];
+        document.getElementById("last-update").textContent = `Ultimo scan: ${data.ultimo_aggiornamento} • ${allOffers.length} vere occasioni rilevate`;
+        renderOffers();
+        updateCartUI();
+      } catch (e) {
+        document.getElementById("offers-grid").innerHTML = `<p class="text-slate-500 col-span-2">Errore nel caricamento di offerte.json.</p>`;
+      }
+    }
+
+    function toggleStore(store) {
+      if (selectedStores.has(store)) {
+        if (selectedStores.size > 1) selectedStores.delete(store);
+      } else {
+        selectedStores.add(store);
+      }
+      document.querySelectorAll(".store-btn").forEach(btn => {
+        const s = btn.dataset.store;
+        if (selectedStores.has(s)) {
+          btn.className = "store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900";
+        } else {
+          btn.className = "store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-white text-slate-500 border-slate-300";
+        }
+      });
+      renderOffers();
+    }
+
+    function resetStores() {
+      selectedStores = new Set(["ARD", "MD", "DECO", "SUPERCONVENIENTE"]);
+      document.querySelectorAll(".store-btn").forEach(btn => {
+        btn.className = "store-btn px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition bg-slate-900 text-white border-slate-900";
+      });
+      renderOffers();
+    }
+
+    function setCategory(cat) {
+      selectedCategory = cat;
+      document.querySelectorAll(".cat-btn").forEach(btn => {
+        if (btn.dataset.cat === cat) {
+          btn.className = "cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white";
+        } else {
+          btn.className = "cat-btn px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200";
+        }
+      });
+      renderOffers();
+    }
+
+    function toggleCartItem(id) {
+      const idx = cart.findIndex(i => i.id === id);
+      if (idx > -1) {
+        cart.splice(idx, 1);
+      } else {
+        const item = allOffers.find(o => o.id === id);
+        if (item) cart.push(item);
+      }
+      localStorage.setItem("caltagirone_cart", JSON.stringify(cart));
+      renderOffers();
+      updateCartUI();
+    }
+
+    function renderOffers() {
+      const query = document.getElementById("search-input").value.toLowerCase().trim();
+      const grid = document.getElementById("offers-grid");
+
+      const filtered = allOffers.filter(o => {
+        const matchStore = o.supermercati.some(s => selectedStores.has(s));
+        const matchCat = selectedCategory === "ALL" || o.categoria === selectedCategory;
+        const matchQuery = !query || o.marca.toLowerCase().includes(query) || o.prodotto.toLowerCase().includes(query);
+        return matchStore && matchCat && matchQuery;
+      });
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="col-span-2 bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-500">Nessun prodotto corrisponde ai filtri selezionati.</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(o => {
+        const inCart = cart.some(c => c.id === o.id);
+        const badges = o.supermercati.map(s => `<span class="text-xs font-bold px-2.5 py-0.5 rounded border ${storeColors[s] || 'bg-slate-100'}">${s}</span>`).join(" ");
+        const multiBadge = o.supermercati.length > 1 ? `<span class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">Stesso prezzo in ${o.supermercati.length} negozi</span>` : "";
+        const minBadge = o.minimo_storico ? `<span class="text-[11px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded">MINIMO STORICO</span>` : "";
+
+        return `
+          <div class="bg-white rounded-xl border ${inCart ? 'card-checked' : 'border-slate-200'} p-4 shadow-sm flex flex-col justify-between transition">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">${o.categoria}</span>
+                <div class="flex gap-1.5 flex-wrap justify-end">${minBadge}${multiBadge}</div>
+              </div>
+              <h3 class="text-base font-bold text-slate-900 leading-snug">${o.marca} — ${o.prodotto}</h3>
+              <p class="text-xs text-slate-500 mt-0.5">Formato: <strong class="text-slate-700">${o.formato}</strong> • Valido fino al ${o.valido_fino}</p>
+
+              <div class="mt-3 flex items-baseline gap-2.5">
+                <span class="text-2xl font-extrabold text-emerald-700">${o.prezzo_promo.toFixed(2).replace('.', ',')} €</span>
+                <span class="text-xs font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">${o.prezzo_unitario.toFixed(2).replace('.', ',')} €/${o.unita_base}</span>
+              </div>
+
+              <p class="text-xs text-slate-600 mt-2 bg-slate-50 p-2 rounded border border-slate-100">${o.motivo}</p>
+            </div>
+
+            <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div class="flex flex-wrap gap-1.5">${badges}</div>
+              <button onclick="toggleCartItem('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-lg border transition ${inCart ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">
+                ${inCart ? '✓ In lista' : '+ Aggiungi'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function updateCartUI() {
+      document.getElementById("cart-count").textContent = cart.length;
+      const container = document.getElementById("cart-items");
+      if (cart.length === 0) {
+        container.innerHTML = `<p class="text-sm text-slate-400">Nessun prodotto selezionato.</p>`;
+        document.getElementById("cart-total").textContent = "0,00 €";
+        return;
+      }
+      let total = 0;
+      container.innerHTML = cart.map(item => {
+        total += item.prezzo_promo;
+        return `
+          <div class="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+            <div>
+              <p class="text-sm font-bold text-slate-800">${item.marca} - ${item.prodotto}</p>
+              <p class="text-xs text-slate-500">${item.formato} • ${item.supermercati.join(" / ")}</p>
+              <p class="text-xs font-bold text-emerald-700 mt-0.5">${item.prezzo_promo.toFixed(2).replace('.', ',')} €</p>
+            </div>
+            <button onclick="toggleCartItem('${item.id}')" class="text-xs text-rose-600 hover:underline">Rimuovi</button>
+          </div>
+        `;
+      }).join("");
+      document.getElementById("cart-total").textContent = total.toFixed(2).replace('.', ',') + " €";
+    }
+
+    function toggleCartDrawer() {
+      const drawer = document.getElementById("cart-drawer");
+      drawer.classList.toggle("hidden");
+      drawer.classList.toggle("flex");
+    }
+
+    function clearCart() {
+      cart = [];
+      localStorage.setItem("caltagirone_cart", "[]");
+      renderOffers();
+      updateCartUI();
+    }
+
+    function copyListText() {
+      if (cart.length === 0) return;
+      const lines = ["🛒 LISTA SPESA OFFERTE CALTAGIRONE:"];
+      cart.forEach(i => {
+        lines.push(`- ${i.marca} ${i.prodotto} (${i.formato}) -> ${i.prezzo_promo.toFixed(2)}€ [${i.supermercati.join(" / ")}]`);
+      });
+      navigator.clipboard.writeText(lines.join("\n"));
+      alert("Lista copiata negli appunti!");
+    }
+
+    loadOffers();
+  </script>
+</body>
+</html>
