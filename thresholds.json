@@ -1,0 +1,20 @@
+{
+  "cap": "95041",
+  "citta": "Caltagirone",
+  "supermercati": ["ARD", "MD", "DECO", "SUPERCONVENIENTE"],
+  "marchi_pasta_premium": [
+    "barilla", "de cecco", "garofalo", "rummo", "voiello", "la molisana", "divella", "armando"
+  ],
+  "soglie_prezzo_unitario": {
+    "PASTA_PREMIUM_KG": 1.38,
+    "OLIO_EVO_L": 7.50,
+    "CAFFE_MACINATO_KG": 9.80,
+    "CAFFE_CAPSULA_PZ": 0.19,
+    "TONNO_KG": 9.50,
+    "PASSATA_POMODORO_KG": 1.25,
+    "DETERSIVO_LAVATRICE_LAVAGGIO": 0.15,
+    "DETERSIVO_LAVASTOVIGLIE_PZ": 0.14,
+    "CARTA_IGIENICA_ROTOLO": 0.35
+  },
+  "sconto_minimo_percentuale_altre_categorie": 30
+}
