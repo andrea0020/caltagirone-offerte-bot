@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+DASHBOARD_URL = "https://andrea0020.github.io/caltagirone-offerte-bot/"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 BASE_DIR = Path(__file__).parent
@@ -33,13 +34,14 @@ with open(THRESHOLDS_PATH, "r", encoding="utf-8") as f:
 class OffertaItem(BaseModel):
     categoria: str = Field(description="DISPENSA | PASTA | CASA | DOLCI | VINI | ALTRO")
     marca: str = Field(description="Marca del prodotto (es. Rummo, Barilla, Garofalo, Dash, Lavazza)")
-    prodotto: str = Field(description="Nome e descrizione del prodotto (es. Spaghetti n.5)")
+    prodotto: str = Field(description="Nome principale del prodotto (es. Pasta di Semola, Olio Extra Vergine di Oliva)")
+    dettagli: Optional[str] = Field(default="", description="Specifiche su varianti, gusti, formati inclusi o caratteristiche (es. vari formati trafilati al bronzo, classico/decaffeinato)")
     formato_valore: float = Field(description="Valore numerico del formato (es. 500 per 500g, 1 per 1L, 30 per 30 lavaggi)")
     formato_unita: str = Field(description="g | kg | ml | l | pz | lavaggi | rotoli")
     prezzo_promo: float = Field(description="Prezzo in offerta in euro")
     prezzo_pieno_stimato: Optional[float] = Field(default=None, description="Prezzo originale barrato se visibile sul volantino")
     sconto_dichiarato_perc: Optional[int] = Field(default=None, description="Percentuale sconto se indicata")
-    nota_confezione: Optional[str] = Field(default="", description="Eventuali note es. bipacco, max 3 pezzi")
+    nota_confezione: Optional[str] = Field(default="", description="Condizioni o note (es. bipacco, solo con carta fedeltà, max 3 pezzi)")
 
 
 class VolantinoEstratto(BaseModel):
@@ -217,8 +219,8 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
             "https://www.arddiscount.it/punti-vendita/caltagirone/via-pietro-novelli-14/"
         ]),
         ("MD", [
-            "https://www.mdspa.it/volantino/",
-            "https://www.mdspa.it/punti-vendita/Sicilia/CT-Catania/895-Caltagirone/"
+            "https://volantino.mdspa.it/",
+            "https://www.mdspa.it/volantino/"
         ]),
         ("DECO", [
             "https://supermercatideco.gruppoarena.it/volantini/",
@@ -335,6 +337,7 @@ def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: L
     - VINI (vini DOC/DOCG/IGT siciliani e nazionali, spumanti, prosecco)
 
     Ignora prodotti freschi deperibili (ortofrutta sfusa, macelleria banco taglio, pescheria).
+    Per ogni prodotto indica anche 'dettagli' (varianti, formati, gusti o caratteristiche) e 'nota_confezione' (es. bipacco, solo con app/carta fedeltà, max pezzi).
     Calcola con precisione formato_valore e formato_unita (es. 500 g -> formato_valore: 500, formato_unita: "g").
     Se nel materiale fornito non sono presenti offerte di prodotti con prezzi specifici, restituisci una lista offerte vuota.
     """
@@ -403,55 +406,87 @@ def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: L
                 pass
 
 
-def invia_notifica_telegram(schede_aggregate: List[dict]):
+def invia_notifica_telegram(schede_aggregate: List[dict], stato_supermercati: List[dict]):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("[INFO] Credenziali Telegram non configurate. Salto invio.")
         return
 
-    if not schede_aggregate:
-        print("[INFO] Nessun super affare oggi da inviare su Telegram.")
-        return
-
     oggi_str = datetime.now().strftime("%d/%m/%Y")
-    header = f"🛒 <b>VERE OCCASIONI CALTAGIRONE ({oggi_str})</b>\n<i>Solo dispensa, casa, dolci e vini sotto soglia reale</i>\n\n"
-    messaggi = [header]
+    header = (
+        f"🛒 <b>BOLLETTINO OCCASIONI CALTAGIRONE ({oggi_str})</b>\n"
+        f"<i>Confronto automatico ARD • MD • Decò • SuperConveniente</i>\n\n"
+    )
+    messaggi = []
     blocco_corrente = header
 
-    for s in schede_aggregate:
-        badge_min = "🔥 <b>MINIMO STORICO!</b>\n" if s["minimo_storico"] else ""
-        supermercati_str = " + ".join([f"<b>{html.escape(sup)}</b>" for sup in s["supermercati"]])
-        marca_esc = html.escape(s["marca"].upper())
-        prod_esc = html.escape(s["prodotto"])
-        form_esc = html.escape(s["formato"])
-        motivo_esc = html.escape(s["motivo"])
-        val_esc = html.escape(str(s["valido_fino"] or "esaurimento scorte"))
+    if not schede_aggregate:
+        blocco_corrente += "ℹ️ Nessun prodotto oggi scende sotto le soglie di vero affare impostate.\n\n"
+    else:
+        for idx_item, s in enumerate(schede_aggregate, start=1):
+            badge_min = "🔥 <b>MINIMO STORICO!</b>\n" if s["minimo_storico"] else ""
+            supermercati_str = " + ".join([f"<b>{html.escape(sup)}</b>" for sup in s["supermercati"]])
+            marca_esc = html.escape(s["marca"].upper())
+            prod_esc = html.escape(s["prodotto"])
+            form_esc = html.escape(s["formato"])
+            motivo_esc = html.escape(s["motivo"])
+            val_esc = html.escape(str(s["valido_fino"] or "fino ad esaurimento scorte"))
 
-        riga = (
-            f"{badge_min}"
-            f"📦 <b>{marca_esc} - {prod_esc}</b> ({form_esc})\n"
-            f"💶 <b>{s['prezzo_promo']:.2f} €</b> <i>({s['prezzo_unitario']:.2f} €/{s['unita_base']})</i>\n"
-            f"🏪 Dove: {supermercati_str}\n"
-            f"💡 {motivo_esc}\n"
-            f"📅 Valido fino al: {val_esc}\n"
-            f"━━━━━━━━━━━━━━━\n"
-        )
-        if len(blocco_corrente) + len(riga) > 3600:
-            messaggi.append(blocco_corrente)
-            blocco_corrente = riga
-        else:
-            blocco_corrente += riga
+            dettagli_parts = []
+            if s.get("dettagli"):
+                dettagli_parts.append(html.escape(s["dettagli"]))
+            if s.get("nota_confezione"):
+                dettagli_parts.append(html.escape(s["nota_confezione"]))
+            riga_dettagli = f"📝 <i>{' • '.join(dettagli_parts)}</i>\n" if dettagli_parts else ""
 
-    if blocco_corrente != header:
+            prezzo_pieno_str = ""
+            if s.get("prezzo_pieno") and s["prezzo_pieno"] > s["prezzo_promo"]:
+                sconto_pct = round((1 - s["prezzo_promo"] / s["prezzo_pieno"]) * 100)
+                prezzo_pieno_str = f" (anziché <s>{s['prezzo_pieno']:.2f} €</s>, <b>-{sconto_pct}%</b>)"
+
+            riga = (
+                f"{badge_min}"
+                f"<b>{idx_item}. {marca_esc} — {prod_esc}</b> ({form_esc})\n"
+                f"{riga_dettagli}"
+                f"💶 Prezzo: <b>{s['prezzo_promo']:.2f} €</b>{prezzo_pieno_str}\n"
+                f"⚖️ Prezzo unitario: <b>{s['prezzo_unitario']:.2f} €/{s['unita_base']}</b>\n"
+                f"🏪 Supermercato: {supermercati_str}\n"
+                f"✅ Valutazione: {motivo_esc}\n"
+                f"📅 Validità: {val_esc}\n"
+                f"────────────────────\n"
+            )
+            if len(blocco_corrente) + len(riga) > 3400:
+                messaggi.append(blocco_corrente)
+                blocco_corrente = riga
+            else:
+                blocco_corrente += riga
+
+    riepilogo_scan = "\n📊 <b>STATO LETTURA VOLANTINI OGGI:</b>\n"
+    for st in stato_supermercati:
+        icona = "🟢" if st["prodotti_letti"] > 0 else "🟡"
+        riepilogo_scan += f"{icona} <b>{html.escape(st['supermercato'])}</b>: {st['prodotti_letti']} articoli letti → <b>{st['offerte_valide']} occasioni</b>\n"
+
+    if len(blocco_corrente) + len(riepilogo_scan) > 3800:
+        messaggi.append(blocco_corrente)
+        messaggi.append(riepilogo_scan)
+    else:
+        blocco_corrente += riepilogo_scan
         messaggi.append(blocco_corrente)
 
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     for idx, msg in enumerate(messaggi, start=1):
-        r = requests.post(url, json={
+        payload = {
             "chat_id": TELEGRAM_CHAT_ID,
             "text": msg,
             "parse_mode": "HTML",
             "disable_web_page_preview": True
-        }, timeout=10)
+        }
+        if idx == len(messaggi):
+            payload["reply_markup"] = {
+                "inline_keyboard": [
+                    [{"text": "🌐 Apri Dashboard Web & Lista Spesa", "url": DASHBOARD_URL}]
+                ]
+            }
+        r = requests.post(url, json=payload, timeout=10)
         print(f"[INFO] Invio Telegram blocco {idx}/{len(messaggi)} -> HTTP {r.status_code}")
 
 
@@ -487,6 +522,7 @@ def main():
                         "categoria": item.categoria.upper(),
                         "marca": item.marca,
                         "prodotto": item.prodotto,
+                        "dettagli": item.dettagli or "",
                         "formato": formato_str,
                         "prezzo_promo": item.prezzo_promo,
                         "prezzo_unitario": p_unit,
@@ -502,15 +538,18 @@ def main():
                         "categoria": item.categoria.upper(),
                         "marca": item.marca,
                         "prodotto": item.prodotto,
+                        "dettagli": item.dettagli or "",
+                        "nota_confezione": item.nota_confezione or "",
                         "formato": formato_str,
                         "prezzo_promo": item.prezzo_promo,
+                        "prezzo_pieno": item.prezzo_pieno_stimato,
                         "prezzo_unitario": p_unit,
                         "unita_base": u_base,
                         "supermercati": [insegna],
                         "priorita": priorita,
                         "motivo": motivo,
                         "minimo_storico": is_min,
-                        "valido_fino": estratto.valido_fino or "N/D"
+                        "valido_fino": estratto.valido_fino or "Esaurimento scorte"
                     }
                 else:
                     if insegna not in schede_map[chiave]["supermercati"]:
@@ -539,12 +578,12 @@ def main():
         "totale_offerte": len(schede_ordinate),
         "stato_supermercati": stato_supermercati,
         "offerte": schede_ordinate,
-        "scartati": scartati_list[:60]
+        "scartati": scartati_list[:80]
     }
     with open(DOCS_DIR / "offerte.json", "w", encoding="utf-8") as f:
         json.dump(output_dashboard, f, ensure_ascii=False, indent=2)
 
-    invia_notifica_telegram(schede_ordinate)
+    invia_notifica_telegram(schede_ordinate, stato_supermercati)
     print(f"[OK] Elaborazione completata. Trovate {len(schede_ordinate)} vere occasioni (scartati {len(scartati_list)} prodotti).")
 
 
