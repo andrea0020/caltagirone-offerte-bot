@@ -1,32 +1,88 @@
 {
-  "ultimo_aggiornamento": "12/12/2026 02:02",
+  "ultimo_aggiornamento": "12/12/2026 02:12",
   "citta": "Caltagirone (95041)",
   "totale_offerte": 6,
+  "stato_supermercati": [
+    {
+      "supermercato": "ARD",
+      "pdf_trovati": 2,
+      "immagini_trovate": 1,
+      "prodotti_letti": 7,
+      "offerte_valide": 4
+    },
+    {
+      "supermercato": "MD",
+      "pdf_trovati": 1,
+      "immagini_trovate": 10,
+      "prodotti_letti": 0,
+      "offerte_valide": 0
+    },
+    {
+      "supermercato": "DECO",
+      "pdf_trovati": 2,
+      "immagini_trovate": 1,
+      "prodotti_letti": 10,
+      "offerte_valide": 2
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "pdf_trovati": 2,
+      "immagini_trovate": 1,
+      "prodotti_letti": 10,
+      "offerte_valide": 0
+    }
+  ],
   "offerte": [
     {
-      "id": "monamour_ammorbidente_blu_concentrato_54lavaggi_199",
-      "categoria": "CASA",
-      "marca": "Mon Amour",
-      "prodotto": "Ammorbidente concentrato blu / oro e argan / ninfea viola",
-      "formato": "54 lavaggi",
-      "prezzo_promo": 1.99,
-      "prezzo_unitario": 0.04,
-      "unita_base": "lavaggi",
+      "id": "garofalo_pasta_semola_750g_79",
+      "categoria": "PASTA",
+      "marca": "Garofalo",
+      "prodotto": "Pasta di Semola",
+      "dettagli": "vari formati trafilati al bronzo",
+      "nota_confezione": "",
+      "formato": "750 g",
+      "prezzo_promo": 0.79,
+      "prezzo_pieno": null,
+      "prezzo_unitario": 1.05,
+      "unita_base": "kg",
+      "supermercati": [
+        "ARD"
+      ],
+      "priorita": 1,
+      "motivo": "Pasta di marca a 1.05 €/kg (soglia max 1.38 €/kg)",
+      "minimo_storico": true,
+      "valido_fino": "13 Dicembre 2026"
+    },
+    {
+      "id": "rummo_pasta_semola_1kg_115",
+      "categoria": "PASTA",
+      "marca": "Rummo",
+      "prodotto": "Pasta di Semola",
+      "dettagli": "Spaghetti Grossi N. 5 o Rigatoni N. 50, trafilata al bronzo",
+      "nota_confezione": "",
+      "formato": "1 kg",
+      "prezzo_promo": 1.15,
+      "prezzo_pieno": null,
+      "prezzo_unitario": 1.15,
+      "unita_base": "kg",
       "supermercati": [
         "DECO"
       ],
       "priorita": 1,
-      "motivo": "Detersivo a 0.04 €/lavaggio",
-      "minimo_storico": false,
-      "valido_fino": "2026-12-14"
+      "motivo": "Pasta di marca a 1.15 €/kg (soglia max 1.38 €/kg)",
+      "minimo_storico": true,
+      "valido_fino": "14/12/2026"
     },
     {
-      "id": "biopresto_classico_detersivo_liquido_65lavaggi_489",
+      "id": "biopresto_detersivo_lavatrice_65lavaggi_489",
       "categoria": "CASA",
       "marca": "Bio Presto",
-      "prodotto": "Detersivo liquido classico",
+      "prodotto": "Detersivo Lavatrice",
+      "dettagli": "Detersivo liquido classico con smacchiatore",
+      "nota_confezione": "",
       "formato": "65 lavaggi",
       "prezzo_promo": 4.89,
+      "prezzo_pieno": null,
       "prezzo_unitario": 0.08,
       "unita_base": "lavaggi",
       "supermercati": [
@@ -35,75 +91,321 @@
       "priorita": 1,
       "motivo": "Detersivo a 0.08 €/lavaggio",
       "minimo_storico": false,
-      "valido_fino": "2026-12-14"
+      "valido_fino": "14/12/2026"
     },
     {
-      "id": "ominobianco_fustone_70lavaggi_899",
+      "id": "ionix_detersivo_liquido_seta_25lavaggi_320",
       "categoria": "CASA",
-      "marca": "Omino Bianco",
-      "prodotto": "Fustone",
-      "formato": "70 lavaggi",
-      "prezzo_promo": 8.99,
+      "marca": "Ionix",
+      "prodotto": "Detersivo Liquido Seta & Delicati",
+      "dettagli": "per lana e delicati",
+      "nota_confezione": "2 pezzi",
+      "formato": "25 lavaggi",
+      "prezzo_promo": 3.2,
+      "prezzo_pieno": null,
       "prezzo_unitario": 0.13,
       "unita_base": "lavaggi",
       "supermercati": [
-        "DECO"
+        "ARD"
       ],
       "priorita": 1,
       "motivo": "Detersivo a 0.13 €/lavaggio",
       "minimo_storico": false,
-      "valido_fino": "2026-12-14"
+      "valido_fino": "13 Dicembre 2026"
     },
     {
-      "id": "rummo_classici_formati_pasta_1kg_115",
-      "categoria": "PASTA",
-      "marca": "Rummo",
-      "prodotto": "Pasta formati classici",
-      "formato": "1 kg",
-      "prezzo_promo": 1.15,
-      "prezzo_unitario": 1.15,
-      "unita_base": "kg",
-      "supermercati": [
-        "DECO"
-      ],
-      "priorita": 1,
-      "motivo": "Pasta di marca a 1.15 €/kg (soglia <= 1.38 €/kg)",
-      "minimo_storico": false,
-      "valido_fino": "2026-12-14"
-    },
-    {
-      "id": "garofalo_classici_formati_pasta_500g_69",
-      "categoria": "PASTA",
+      "id": "garofalo_passata_pomodoro_700g_79",
+      "categoria": "DISPENSA",
       "marca": "Garofalo",
-      "prodotto": "Pasta formati classici vari tipi",
-      "formato": "500 g",
-      "prezzo_promo": 0.69,
-      "prezzo_unitario": 1.38,
+      "prodotto": "Passata di Pomodoro",
+      "dettagli": "Potere al Pomodoro",
+      "nota_confezione": "",
+      "formato": "700 g",
+      "prezzo_promo": 0.79,
+      "prezzo_pieno": null,
+      "prezzo_unitario": 1.13,
       "unita_base": "kg",
       "supermercati": [
-        "DECO"
+        "ARD"
       ],
       "priorita": 1,
-      "motivo": "Pasta di marca a 1.38 €/kg (soglia <= 1.38 €/kg)",
+      "motivo": "Passata a 1.13 €/kg",
       "minimo_storico": false,
-      "valido_fino": "2026-12-14"
+      "valido_fino": "13 Dicembre 2026"
     },
     {
-      "id": "farchioni_extra_olio_vergine_1l_499",
+      "id": "farchioni_extra_olio_vergine_1l_469",
       "categoria": "DISPENSA",
       "marca": "Farchioni",
-      "prodotto": "Olio extra vergine di oliva",
+      "prodotto": "Olio Extra Vergine di Oliva",
+      "dettagli": "1 Litro",
+      "nota_confezione": "",
       "formato": "1 l",
-      "prezzo_promo": 4.99,
-      "prezzo_unitario": 4.99,
+      "prezzo_promo": 4.69,
+      "prezzo_pieno": null,
+      "prezzo_unitario": 4.69,
       "unita_base": "l",
       "supermercati": [
-        "DECO"
+        "ARD"
       ],
       "priorita": 1,
-      "motivo": "Olio EVO a 4.99 €/L",
+      "motivo": "Olio EVO a 4.69 €/L",
       "minimo_storico": false,
-      "valido_fino": "2026-12-14"
+      "valido_fino": "13 Dicembre 2026"
+    }
+  ],
+  "scartati": [
+    {
+      "supermercato": "ARD",
+      "categoria": "DISPENSA",
+      "marca": "Garofalo",
+      "prodotto": "Pomodori Pelati",
+      "dettagli": "Potere al Pomodoro",
+      "formato": "400 g",
+      "prezzo_promo": 0.79,
+      "prezzo_unitario": 1.98,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "ARD",
+      "categoria": "CASA",
+      "marca": "Ionix",
+      "prodotto": "Detersivo Piatti",
+      "dettagli": "al profumo di limone",
+      "formato": "500 ml",
+      "prezzo_promo": 1.5,
+      "prezzo_unitario": 3.0,
+      "unita_base": "l",
+      "motivo_scarto": "Prodotto casa sotto soglia sconto"
+    },
+    {
+      "supermercato": "ARD",
+      "categoria": "CASA",
+      "marca": "Sofly",
+      "prodotto": "Asciugatutto",
+      "dettagli": "resistente e assorbente, 3 veli",
+      "formato": "3 rotoli",
+      "prezzo_promo": 4.0,
+      "prezzo_unitario": 1.33,
+      "unita_base": "rotoli",
+      "motivo_scarto": "Prodotto casa sotto soglia sconto"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Mutti",
+      "prodotto": "Passata di Pomodoro",
+      "dettagli": "100% pomodoro italiano",
+      "formato": "700 g",
+      "prezzo_promo": 0.89,
+      "prezzo_unitario": 1.27,
+      "unita_base": "kg",
+      "motivo_scarto": "Passata a 1.27 €/kg (soglia max 1.25 €/kg)"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Caffè Borbone",
+      "prodotto": "Cialda di Caffè",
+      "dettagli": "Miscela Decisa, compostabili in carta riciclabile",
+      "formato": "360 g",
+      "prezzo_promo": 6.89,
+      "prezzo_unitario": 19.14,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Zymil",
+      "prodotto": "Latte UHT",
+      "dettagli": "Parzialmente scremato, alta digeribilità, senza lattosio",
+      "formato": "1 l",
+      "prezzo_promo": 1.39,
+      "prezzo_unitario": 1.39,
+      "unita_base": "l",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Gallo",
+      "prodotto": "Riso",
+      "dettagli": "Carnaroli da agricoltura sostenibile",
+      "formato": "1 kg",
+      "prezzo_promo": 2.69,
+      "prezzo_unitario": 2.69,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Friol",
+      "prodotto": "Olio di Semi",
+      "dettagli": "Olio di semi per frittura",
+      "formato": "1 l",
+      "prezzo_promo": 2.29,
+      "prezzo_unitario": 2.29,
+      "unita_base": "l",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "DISPENSA",
+      "marca": "Star",
+      "prodotto": "Ragù",
+      "dettagli": "Gran Ragù Classico o vari tipi",
+      "formato": "360 g",
+      "prezzo_promo": 2.59,
+      "prezzo_unitario": 7.19,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dispensa inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "VINI",
+      "marca": "Cadis",
+      "prodotto": "Valpolicella Ripasso",
+      "dettagli": "D.O.C.",
+      "formato": "75 ml",
+      "prezzo_promo": 5.49,
+      "prezzo_unitario": 73.2,
+      "unita_base": "l",
+      "motivo_scarto": "Sconto vini (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "DECO",
+      "categoria": "CASA",
+      "marca": "Pril",
+      "prodotto": "Detersivo Lavastoviglie",
+      "dettagli": "Power Gel Limone o Tabs Tutto in 1 Extra",
+      "formato": "3 pz",
+      "prezzo_promo": 8.79,
+      "prezzo_unitario": 2.93,
+      "unita_base": "pz",
+      "motivo_scarto": "Tabs a 2.93 €/pz (soglia max 0.14 €)"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Classico",
+      "dettagli": "Con uvetta e arancia candita, prodotto artigianale",
+      "formato": "750 g",
+      "prezzo_promo": 6.99,
+      "prezzo_unitario": 9.32,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Cacao",
+      "dettagli": "Cacao con glassa e gocce al cacao, prodotto artigianale",
+      "formato": "750 g",
+      "prezzo_promo": 7.49,
+      "prezzo_unitario": 9.99,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Frutti Rossi",
+      "dettagli": "Con frutti di bosco semicanditi, prodotto artigianale",
+      "formato": "750 g",
+      "prezzo_promo": 7.99,
+      "prezzo_unitario": 10.65,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Limoncello",
+      "dettagli": "Con vasetto di crema gusto limoncello, prodotto artigianale",
+      "formato": "800 g",
+      "prezzo_promo": 7.99,
+      "prezzo_unitario": 9.99,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Cioccolato",
+      "dettagli": "Con vasetto di crema alla nocciola, prodotto artigianale",
+      "formato": "800 g",
+      "prezzo_promo": 7.99,
+      "prezzo_unitario": 9.99,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Panettone Pistacchio",
+      "dettagli": "Con vasetto di crema al pistacchio, prodotto artigianale",
+      "formato": "800 g",
+      "prezzo_promo": 8.99,
+      "prezzo_unitario": 11.24,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Praline / Cereali",
+      "dettagli": "Assortite",
+      "formato": "500 g",
+      "prezzo_promo": 3.49,
+      "prezzo_unitario": 6.98,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Torroncini",
+      "dettagli": "Mandorla assortiti / pistacchio",
+      "formato": "200 g",
+      "prezzo_promo": 1.99,
+      "prezzo_unitario": 9.95,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Praline",
+      "dettagli": "Vari tipi",
+      "formato": "100 g",
+      "prezzo_promo": 0.89,
+      "prezzo_unitario": 8.9,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
+    },
+    {
+      "supermercato": "SUPERCONVENIENTE",
+      "categoria": "DOLCI",
+      "marca": "Gust'Oro",
+      "prodotto": "Torrone morbido",
+      "dettagli": "Mandorla / ricoperto arancia",
+      "formato": "150 g",
+      "prezzo_promo": 1.99,
+      "prezzo_unitario": 13.27,
+      "unita_base": "kg",
+      "motivo_scarto": "Sconto dolci (0%) inferiore al 30%"
     }
   ]
 }
