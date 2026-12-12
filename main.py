@@ -4,7 +4,7 @@ import re
 import html
 import sqlite3
 import tempfile
-from urllib.parse import urljoin
+from urllib.parse import urljoin, quote_plus
 from datetime import datetime, date
 from pathlib import Path
 from typing import List, Optional
@@ -25,6 +25,7 @@ BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "data"
 DOCS_DIR = BASE_DIR / "docs"
 DB_PATH = DATA_DIR / "storico_prezzi.db"
+IMG_CACHE_PATH = DATA_DIR / "immagini_cache.json"
 THRESHOLDS_PATH = BASE_DIR / "thresholds.json"
 
 with open(THRESHOLDS_PATH, "r", encoding="utf-8") as f:
@@ -76,6 +77,53 @@ def init_db():
     return conn
 
 
+def carica_cache_immagini() -> dict:
+    if IMG_CACHE_PATH.exists():
+        try:
+            with open(IMG_CACHE_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+def salva_cache_immagini(cache: dict):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(IMG_CACHE_PATH, "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False, indent=2)
+
+
+def cerca_immagine_prodotto(marca: str, prodotto: str, categoria: str, cache: dict) -> str:
+    """
+    Recupera gratuitamente la foto del prodotto da Open Food Facts / Open Products Facts.
+    Consuma 0 token LLM.
+    """
+    chiave_img = re.sub(r"[^a-z0-9]", "_", f"{marca}_{prodotto}".lower()).strip("_")
+    if chiave_img in cache:
+        return cache[chiave_img]
+
+    query_raw = f"{marca} {prodotto}".strip()
+    query_enc = quote_plus(query_raw)
+    dominio = "world.openproductsfacts.org" if categoria.upper() == "CASA" else "world.openfoodfacts.org"
+    url = f"https://{dominio}/cgi/search.pl?search_terms={query_enc}&search_simple=1&action=process&json=1&page_size=5"
+
+    img_trovata = ""
+    try:
+        r = requests.get(url, headers={"User-Agent": "RadarOfferteCaltagirone/1.0"}, timeout=6)
+        if r.status_code == 200:
+            products = r.json().get("products", [])
+            for p in products:
+                candidate = p.get("image_front_url") or p.get("image_front_small_url") or p.get("image_url") or ""
+                if candidate.startswith("http"):
+                    img_trovata = candidate
+                    break
+    except Exception:
+        pass
+
+    cache[chiave_img] = img_trovata
+    return img_trovata
+
+
 def calcola_prezzo_unitario(valore: float, unita: str, prezzo: float):
     u = unita.lower().strip()
     if valore <= 0:
@@ -112,10 +160,6 @@ def calcola_sconto_reale(item: OffertaItem) -> int:
 
 
 def valuta_convenienza(item: OffertaItem, prezzo_unit: float, unita_base: str, conn: sqlite3.Connection):
-    """
-    Restituisce (is_valido: bool, livello: int, motivo: str, is_minimo_storico: bool)
-    livello: 1 = SUPER AFFARE, 2 = BUONA OCCASIONE, 0 = SCARTATO
-    """
     marca_low = item.marca.lower().strip()
     prod_low = item.prodotto.lower().strip()
     cat = item.categoria.upper().strip()
@@ -245,7 +289,7 @@ def estrai_risorse_pagina(html_doc: str, base_url: str):
         low = href.lower()
         if is_valid_flyer_pdf(href):
             pdfs.append(href)
-        elif any(k in low for k in ["volantino", "volantini", "sfoglia", "flyer", "m_sud"]) and href.startswith("http"):
+        elif any(k in low for k in ["volantino", "volantini", "sfoglia", "flyer"]) and href.startswith("http"):
             if href != base_url and "privacy" not in low and "cookie" not in low:
                 sub_links.append(href)
 
@@ -268,84 +312,79 @@ def estrai_risorse_pagina(html_doc: str, base_url: str):
     return list(dict.fromkeys(pdfs)), list(dict.fromkeys(sub_links)), list(dict.fromkeys(images)), testo
 
 
-def esplora_volantino_md(context, page) -> dict:
+def esplora_volantino_md(page) -> dict:
+    """
+    Accede direttamente allo sfogliatore MD del punto vendita 895 (Caltagirone),
+    intercetta PDF e immagini ad alta risoluzione e sfoglia le pagine automaticamente.
+    """
+    md_url = "https://www.mdspa.it/sfogliatore/?id_pv=895"
     all_pdfs, all_imgs, all_texts, screenshots = [], [], [], []
-    md_urls = [
-        "https://www.mdspa.it/punti-vendita/Sicilia/CT-Catania/895-Caltagirone/",
-        "https://volantino.mdspa.it/m_sud_atm.html",
-        "https://volantino.mdspa.it/"
-    ]
 
-    flyer_viewer_url = None
-
-    for url in md_urls:
+    def on_md_response(resp):
         try:
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(2500)
-            accetta_cookie(page)
-            status = resp.status if resp else 0
-            print(f"[INFO] MD ({url}) -> HTTP {status}")
+            u = resp.url
+            low = u.lower()
+            ct = resp.headers.get("content-type", "").lower()
+            cl = int(resp.headers.get("content-length", "0") or 0)
+            if is_valid_flyer_pdf(u) or ("application/pdf" in ct and is_valid_flyer_pdf(u + ".pdf")):
+                all_pdfs.append(u)
+            elif ct.startswith("image/") and not low.endswith(".svg"):
+                if "logo" not in low and "icon" not in low and (cl > 45000 or any(k in low for k in ["sfogliatore", "volantino", "page", "pag", "uploads"])):
+                    all_imgs.append(u)
+        except Exception:
+            pass
 
-            if status == 200:
-                if "volantino.mdspa.it" in page.url and len(page.content()) > 2000:
-                    flyer_viewer_url = page.url
+    page.on("response", on_md_response)
+    try:
+        resp = page.goto(md_url, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(3500)
+        accetta_cookie(page)
+        status = resp.status if resp else 0
+        print(f"[INFO] MD ({md_url}) -> HTTP {status}")
 
-                pdfs, sub_links, imgs, txt = estrai_risorse_pagina(page.content(), page.url)
-                all_pdfs.extend(pdfs)
-                all_imgs.extend(imgs)
-                all_texts.append(txt)
+        if status == 200:
+            p0, _, i0, t0 = estrai_risorse_pagina(page.content(), page.url)
+            all_pdfs.extend(p0)
+            all_imgs.extend(i0)
+            all_texts.append(t0)
 
-                for sub in sub_links:
-                    if "volantino.mdspa.it" in sub and not flyer_viewer_url:
-                        flyer_viewer_url = sub
-
-                if "895-Caltagirone" in url and not flyer_viewer_url:
-                    for label in ["Sfoglia il volantino", "Scarica il volantino", "Scopri le nostre offerte"]:
-                        loc = page.locator(f"a:has-text('{label}')").first
-                        if loc.count() > 0:
-                            href = loc.get_attribute("href")
-                            if href:
-                                full_href = urljoin(url, href)
-                                if ".pdf" in full_href.lower():
-                                    all_pdfs.append(full_href)
-                                elif "volantino.mdspa.it" in full_href:
-                                    flyer_viewer_url = full_href
-        except Exception as e:
-            print(f"[WARN] Errore MD ({url}): {e}")
-
-    if flyer_viewer_url:
-        try:
-            page.goto(flyer_viewer_url, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(3000)
-            accetta_cookie(page)
-            screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
-            p_v, _, i_v, t_v = estrai_risorse_pagina(page.content(), page.url)
-            all_pdfs.extend(p_v)
-            all_imgs.extend(i_v)
-            all_texts.append(t_v)
-
-            sezioni_md = ["DISPENSA", "CURA CASA", "GRANDI MARCHE", "BEVANDE", "OFFERTE IMPERDIBILI"]
-            for sez in sezioni_md:
+            for sel in ["a[href*='.pdf']", "a:has-text('PDF')", "button:has-text('PDF')", "a:has-text('Scarica')"]:
                 try:
-                    tab = page.locator(f"a:has-text('{sez}')").first
-                    if tab.count() > 0:
-                        tab.click(timeout=3000)
-                        page.wait_for_timeout(2200)
-                        screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=True))
-                        _, _, i_s, t_s = estrai_risorse_pagina(page.content(), page.url)
-                        all_imgs.extend(i_s)
-                        all_texts.append(t_s)
+                    loc = page.locator(sel).first
+                    if loc.count() > 0:
+                        href = loc.get_attribute("href")
+                        if href and is_valid_flyer_pdf(urljoin(page.url, href)):
+                            all_pdfs.append(urljoin(page.url, href))
                 except Exception:
                     pass
-        except Exception as e:
-            print(f"[WARN] Errore navigazione viewer MD ({flyer_viewer_url}): {e}")
 
+            screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=False))
+
+            for step in range(1, 15):
+                try:
+                    page.keyboard.press("ArrowRight")
+                    page.wait_for_timeout(850)
+                    if step in (2, 4, 6, 8, 10, 12):
+                        screenshots.append(page.screenshot(type="jpeg", quality=80, full_page=False))
+                except Exception:
+                    break
+
+            _, _, i1, t1 = estrai_risorse_pagina(page.content(), page.url)
+            all_imgs.extend(i1)
+            all_texts.append(t1)
+    except Exception as e:
+        print(f"[WARN] Errore browser MD ({md_url}): {e}")
+    finally:
+        page.remove_listener("response", on_md_response)
+
+    pdfs_unici = list(dict.fromkeys(all_pdfs))[:2]
+    imgs_uniche = list(dict.fromkeys(all_imgs))[:16]
     return {
         "supermercato": "MD",
-        "pdf_urls": list(dict.fromkeys(all_pdfs))[:2],
-        "page_images": list(dict.fromkeys(all_imgs))[:12],
-        "screenshots": screenshots[:6],
-        "html_snippet": "\n".join(all_texts)[:16000]
+        "pdf_urls": pdfs_unici,
+        "page_images": imgs_uniche,
+        "screenshots": screenshots[:7],
+        "html_snippet": "\n".join(all_texts)[:14000]
     }
 
 
@@ -371,11 +410,11 @@ def recupera_link_volantini_caltagirone() -> List[dict]:
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
             locale="it-IT",
-            viewport={"width": 1280, "height": 1800}
+            viewport={"width": 1366, "height": 950}
         )
         page = context.new_page()
 
-        md_data = esplora_volantino_md(context, page)
+        md_data = esplora_volantino_md(page)
         print(f"[INFO] MD: trovati {len(md_data['pdf_urls'])} PDF, {len(md_data['page_images'])} immagini, {len(md_data['screenshots'])} screenshot.")
         risultati.append(md_data)
 
@@ -501,21 +540,22 @@ def analizza_con_gemini(supermercato: str, pdf_urls: List[str], immagini_urls: L
         except Exception as e:
             print(f"[WARN] Download/Upload PDF fallito ({pdf_url}): {e}")
 
-    for sc in screenshots:
-        contenuti.append(types.Part.from_bytes(data=sc, mime_type="image/jpeg"))
-        allegati_visivi += 1
-
     if allegati_visivi == 0 or supermercato == "MD":
-        for img_url in immagini_urls[:10]:
+        for img_url in immagini_urls[:14]:
             try:
                 r = requests.get(img_url, headers=headers, timeout=12)
                 ct = r.headers.get("Content-Type", "")
-                if r.status_code == 200 and "image" in ct and len(r.content) > 15000:
+                if r.status_code == 200 and "image" in ct and len(r.content) > 25000:
                     mime = ct.split(";")[0].strip()
                     contenuti.append(types.Part.from_bytes(data=r.content, mime_type=mime))
                     allegati_visivi += 1
             except Exception:
                 pass
+
+    if allegati_visivi == 0:
+        for sc in screenshots:
+            contenuti.append(types.Part.from_bytes(data=sc, mime_type="image/jpeg"))
+            allegati_visivi += 1
 
     if testo_pagina:
         contenuti.append(f"Testo pagina web:\n{testo_pagina}")
@@ -639,6 +679,7 @@ def invia_notifica_telegram(schede_aggregate: List[dict], stato_supermercati: Li
 
 def main():
     conn = init_db()
+    img_cache = carica_cache_immagini()
     volantini = recupera_link_volantini_caltagirone()
     schede_map = {}
     scartati_list = []
@@ -683,6 +724,7 @@ def main():
                 prezzo_certo = bool(item.prezzo_pieno_visibile and item.prezzo_pieno_visibile > item.prezzo_promo)
 
                 if chiave not in schede_map:
+                    img_url = cerca_immagine_prodotto(item.marca, item.prodotto, item.categoria, img_cache)
                     schede_map[chiave] = {
                         "id": chiave,
                         "categoria": item.categoria.upper(),
@@ -691,6 +733,7 @@ def main():
                         "dettagli": item.dettagli or "",
                         "nota_confezione": item.nota_confezione or "",
                         "formato": formato_str,
+                        "immagine_url": img_url,
                         "prezzo_promo": item.prezzo_promo,
                         "prezzo_pieno": prezzo_rif,
                         "prezzo_pieno_certo": prezzo_certo,
@@ -716,6 +759,7 @@ def main():
             "offerte_valide": num_accettati
         })
 
+    salva_cache_immagini(img_cache)
     conn.commit()
     conn.close()
 
