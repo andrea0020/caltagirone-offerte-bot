@@ -1,6 +1,109 @@
 {
-  "ultimo_aggiornamento": "12/12/2026 01:57",
+  "ultimo_aggiornamento": "12/12/2026 02:02",
   "citta": "Caltagirone (95041)",
-  "totale_offerte": 0,
-  "offerte": []
+  "totale_offerte": 6,
+  "offerte": [
+    {
+      "id": "monamour_ammorbidente_blu_concentrato_54lavaggi_199",
+      "categoria": "CASA",
+      "marca": "Mon Amour",
+      "prodotto": "Ammorbidente concentrato blu / oro e argan / ninfea viola",
+      "formato": "54 lavaggi",
+      "prezzo_promo": 1.99,
+      "prezzo_unitario": 0.04,
+      "unita_base": "lavaggi",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Detersivo a 0.04 €/lavaggio",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    },
+    {
+      "id": "biopresto_classico_detersivo_liquido_65lavaggi_489",
+      "categoria": "CASA",
+      "marca": "Bio Presto",
+      "prodotto": "Detersivo liquido classico",
+      "formato": "65 lavaggi",
+      "prezzo_promo": 4.89,
+      "prezzo_unitario": 0.08,
+      "unita_base": "lavaggi",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Detersivo a 0.08 €/lavaggio",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    },
+    {
+      "id": "ominobianco_fustone_70lavaggi_899",
+      "categoria": "CASA",
+      "marca": "Omino Bianco",
+      "prodotto": "Fustone",
+      "formato": "70 lavaggi",
+      "prezzo_promo": 8.99,
+      "prezzo_unitario": 0.13,
+      "unita_base": "lavaggi",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Detersivo a 0.13 €/lavaggio",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    },
+    {
+      "id": "rummo_classici_formati_pasta_1kg_115",
+      "categoria": "PASTA",
+      "marca": "Rummo",
+      "prodotto": "Pasta formati classici",
+      "formato": "1 kg",
+      "prezzo_promo": 1.15,
+      "prezzo_unitario": 1.15,
+      "unita_base": "kg",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Pasta di marca a 1.15 €/kg (soglia <= 1.38 €/kg)",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    },
+    {
+      "id": "garofalo_classici_formati_pasta_500g_69",
+      "categoria": "PASTA",
+      "marca": "Garofalo",
+      "prodotto": "Pasta formati classici vari tipi",
+      "formato": "500 g",
+      "prezzo_promo": 0.69,
+      "prezzo_unitario": 1.38,
+      "unita_base": "kg",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Pasta di marca a 1.38 €/kg (soglia <= 1.38 €/kg)",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    },
+    {
+      "id": "farchioni_extra_olio_vergine_1l_499",
+      "categoria": "DISPENSA",
+      "marca": "Farchioni",
+      "prodotto": "Olio extra vergine di oliva",
+      "formato": "1 l",
+      "prezzo_promo": 4.99,
+      "prezzo_unitario": 4.99,
+      "unita_base": "l",
+      "supermercati": [
+        "DECO"
+      ],
+      "priorita": 1,
+      "motivo": "Olio EVO a 4.99 €/L",
+      "minimo_storico": false,
+      "valido_fino": "2026-12-14"
+    }
+  ]
 }
