@@ -29,7 +29,12 @@
       </div>
     </div>
   </header>
+
   <main class="max-w-5xl mx-auto px-4 pt-6">
+    <!-- Stato Lettura Volantini -->
+    <section id="scan-status-bar" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-5"></section>
+
+    <!-- Filtri Supermercati -->
     <section class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm mb-5">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <span class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Filtra per Supermercato (Giro Spesa)</span>
@@ -53,8 +58,24 @@
         <input type="text" id="search-input" oninput="renderOffers()" placeholder="Cerca marca o prodotto..." class="text-sm border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:border-emerald-500 w-full sm:w-60" />
       </div>
     </section>
+
+    <!-- Griglia Offerte Valide -->
     <div id="offers-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+    <!-- Sezione Prodotti Scartati dal Filtro -->
+    <section class="mt-8 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-slate-800">Prodotti letti ma scartati dal filtro convenienza</h2>
+          <p class="text-xs text-slate-500">Utile per verificare se un prodotto è stato letto e scartato per prezzo sopra soglia</p>
+        </div>
+        <button onclick="toggleDiscarded()" id="btn-discarded" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50">Mostra (0)</button>
+      </div>
+      <div id="discarded-list" class="hidden mt-4 pt-3 border-t border-slate-100 space-y-2 max-h-96 overflow-y-auto"></div>
+    </section>
   </main>
+
+  <!-- Drawer Lista della Spesa -->
   <div id="cart-drawer" class="fixed inset-0 bg-slate-900/50 z-40 hidden justify-end">
     <div class="bg-white w-full max-w-md h-full shadow-2xl p-5 flex flex-col justify-between overflow-y-auto">
       <div>
@@ -76,29 +97,76 @@
       </div>
     </div>
   </div>
+
   <script>
     let allOffers = [];
+    let allDiscarded = [];
     let selectedStores = new Set(["ARD", "MD", "DECO", "SUPERCONVENIENTE"]);
     let selectedCategory = "ALL";
     let cart = JSON.parse(localStorage.getItem("caltagirone_cart") || "[]");
+
     const storeColors = {
       "ARD": "bg-amber-100 text-amber-800 border-amber-300",
       "MD": "bg-yellow-100 text-yellow-900 border-yellow-300",
       "DECO": "bg-red-100 text-red-800 border-red-300",
       "SUPERCONVENIENTE": "bg-blue-100 text-blue-800 border-blue-300"
     };
+
     async function loadOffers() {
       try {
         const res = await fetch("offerte.json?t=" + Date.now());
         const data = await res.json();
         allOffers = data.offerte || [];
+        allDiscarded = data.scartati || [];
         document.getElementById("last-update").textContent = `Ultimo scan: ${data.ultimo_aggiornamento} • ${allOffers.length} vere occasioni rilevate`;
+        renderStatus(data.stato_supermercati || []);
         renderOffers();
+        renderDiscarded();
         updateCartUI();
       } catch (e) {
-        document.getElementById("offers-grid").innerHTML = `<p class="text-slate-500 col-span-2">In attesa della prima scansione completata.</p>`;
+        document.getElementById("offers-grid").innerHTML = `<p class="text-slate-500 col-span-2">In attesa della scansione.</p>`;
       }
     }
+
+    function renderStatus(statusList) {
+      const bar = document.getElementById("scan-status-bar");
+      bar.innerHTML = statusList.map(st => {
+        const ok = st.prodotti_letti > 0;
+        return `
+          <div class="bg-white p-3 rounded-xl border ${ok ? 'border-emerald-200' : 'border-amber-300 bg-amber-50/40'} shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-800">${st.supermercato}</span>
+              <span class="w-2.5 h-2.5 rounded-full ${ok ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-1">${ok ? `${st.prodotti_letti} prodotti letti (${st.offerte_valide} affari)` : 'Volantino non esposto in PDF'}</p>
+          </div>`;
+      }).join("");
+    }
+
+    function renderDiscarded() {
+      const btn = document.getElementById("btn-discarded");
+      const list = document.getElementById("discarded-list");
+      btn.textContent = `Mostra (${allDiscarded.length})`;
+      if (allDiscarded.length === 0) {
+        list.innerHTML = `<p class="text-xs text-slate-400">Nessun prodotto scartato registrato.</p>`;
+        return;
+      }
+      list.innerHTML = allDiscarded.map(d => `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs p-2 rounded bg-slate-50 border border-slate-100">
+          <div>
+            <span class="font-bold text-slate-700">[${d.supermercato}]</span>
+            <span class="font-semibold text-slate-900">${d.marca} ${d.prodotto}</span>
+            <span class="text-slate-500">(${d.formato}) — ${d.prezzo_promo.toFixed(2)} € (${d.prezzo_unitario.toFixed(2)} €/${d.unita_base})</span>
+          </div>
+          <span class="text-rose-600 font-medium">${d.motivo_scarto}</span>
+        </div>
+      `).join("");
+    }
+
+    function toggleDiscarded() {
+      document.getElementById("discarded-list").classList.toggle("hidden");
+    }
+
     function toggleStore(store) {
       if (selectedStores.has(store)) { if (selectedStores.size > 1) selectedStores.delete(store); }
       else { selectedStores.add(store); }
@@ -110,6 +178,7 @@
       });
       renderOffers();
     }
+
     function resetStores() {
       selectedStores = new Set(["ARD", "MD", "DECO", "SUPERCONVENIENTE"]);
       document.querySelectorAll(".store-btn").forEach(btn => {
@@ -117,6 +186,7 @@
       });
       renderOffers();
     }
+
     function setCategory(cat) {
       selectedCategory = cat;
       document.querySelectorAll(".cat-btn").forEach(btn => {
@@ -126,6 +196,7 @@
       });
       renderOffers();
     }
+
     function toggleCartItem(id) {
       const idx = cart.findIndex(i => i.id === id);
       if (idx > -1) cart.splice(idx, 1);
@@ -134,6 +205,7 @@
       renderOffers();
       updateCartUI();
     }
+
     function renderOffers() {
       const query = document.getElementById("search-input").value.toLowerCase().trim();
       const grid = document.getElementById("offers-grid");
@@ -176,6 +248,7 @@
           </div>`;
       }).join("");
     }
+
     function updateCartUI() {
       document.getElementById("cart-count").textContent = cart.length;
       const container = document.getElementById("cart-items");
@@ -199,17 +272,20 @@
       }).join("");
       document.getElementById("cart-total").textContent = total.toFixed(2).replace('.', ',') + " €";
     }
+
     function toggleCartDrawer() {
       const drawer = document.getElementById("cart-drawer");
       drawer.classList.toggle("hidden");
       drawer.classList.toggle("flex");
     }
+
     function clearCart() {
       cart = [];
       localStorage.setItem("caltagirone_cart", "[]");
       renderOffers();
       updateCartUI();
     }
+
     function copyListText() {
       if (cart.length === 0) return;
       const lines = ["🛒 LISTA SPESA OFFERTE CALTAGIRONE:"];
@@ -217,6 +293,7 @@
       navigator.clipboard.writeText(lines.join("\n"));
       alert("Lista copiata negli appunti!");
     }
+
     loadOffers();
   </script>
 </body>
