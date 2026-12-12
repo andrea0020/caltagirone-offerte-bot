@@ -4,6 +4,7 @@ import re
 import html
 import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, quote_plus
 from datetime import datetime, date
 from pathlib import Path
@@ -93,35 +94,83 @@ def salva_cache_immagini(cache: dict):
         json.dump(cache, f, ensure_ascii=False, indent=2)
 
 
+def _punteggio_pertinenza(marca: str, prodotto: str, item_off: dict) -> int:
+    nome_off = (item_off.get("product_name_it") or item_off.get("product_name") or "").lower()
+    cat_off = (item_off.get("categories") or "").lower()
+    brand_off = (item_off.get("brands") or "").lower()
+
+    prod_low = prodotto.lower()
+    esclusioni = {
+        "riso": ["latte", "bevanda", "drink", "mandorla", "soia", "avena", "gallette", "biscotti"],
+        "pasta": ["sugo", "pesto", "condimento", "biscotti"],
+        "olio": ["tonno", "sardine", "sgombro", "patatine", "sott'olio"],
+        "caffe": ["biscotti", "caramelle", "liquore", "gelato"],
+        "caffè": ["biscotti", "caramelle", "liquore", "gelato"],
+    }
+    for chiave_escl, parole_vietate in esclusioni.items():
+        if chiave_escl in prod_low and not any(v in prod_low for v in parole_vietate):
+            if any(v in nome_off for v in parole_vietate):
+                return -10
+
+    pulito_prod = "".join(ch if (ch.isalnum() or ch in "àèéìòù ") else " " for ch in prod_low)
+    parole_prod = [
+        w for w in pulito_prod.split()
+        if len(w) > 2 and w not in ("con", "per", "alla", "alle", "classica", "classici")
+    ]
+    if not parole_prod:
+        return 1
+
+    match_prod = sum(1 for w in parole_prod if w in nome_off or w in cat_off)
+    if match_prod == 0:
+        return -5
+
+    score = match_prod * 3
+    m_low = marca.lower().strip()
+    if m_low and (m_low in brand_off or m_low in nome_off):
+        score += 2
+    if item_off.get("image_front_url"):
+        score += 1
+    return score
+
+
 def cerca_immagine_prodotto(marca: str, prodotto: str, categoria: str, cache: dict) -> str:
     """
-    Recupera gratuitamente la foto del prodotto da Open Food Facts / Open Products Facts.
-    Consuma 0 token LLM.
+    Recupera gratuitamente la foto del prodotto da Open Food Facts / Open Products Facts
+    filtrando i falsi positivi (es. bevande vegetali sul riso). Consuma 0 token LLM.
     """
-    chiave_img = re.sub(r"[^a-z0-9]", "_", f"{marca}_{prodotto}".lower()).strip("_")
-    if chiave_img in cache:
+    chiave_img = "".join(ch if ch.isalnum() else "_" for ch in f"{marca}_{prodotto}".lower()).strip("_")
+    while "__" in chiave_img:
+        chiave_img = chiave_img.replace("__", "_")
+
+    if chiave_img in cache and cache[chiave_img]:
         return cache[chiave_img]
 
-    query_raw = f"{marca} {prodotto}".strip()
-    query_enc = quote_plus(query_raw)
+    pulito_prod = "".join(ch if (ch.isalnum() or ch in "àèéìòù ") else " " for ch in prodotto.lower())
+    parole_chiave = [w for w in pulito_prod.split() if len(w) > 2][:2]
+    query_pulita = f"{marca} {' '.join(parole_chiave)}".strip()
+    query_enc = quote_plus(query_pulita)
     dominio = "world.openproductsfacts.org" if categoria.upper() == "CASA" else "world.openfoodfacts.org"
-    url = f"https://{dominio}/cgi/search.pl?search_terms={query_enc}&search_simple=1&action=process&json=1&page_size=5"
+    url = f"https://{dominio}/cgi/search.pl?search_terms={query_enc}&search_simple=1&action=process&json=1&page_size=8"
 
-    img_trovata = ""
+    miglior_url = ""
+    miglior_score = 0
     try:
-        r = requests.get(url, headers={"User-Agent": "RadarOfferteCaltagirone/1.0"}, timeout=6)
+        r = requests.get(url, headers={"User-Agent": "RadarOfferteCaltagirone/1.1"}, timeout=5)
         if r.status_code == 200:
-            products = r.json().get("products", [])
-            for p in products:
-                candidate = p.get("image_front_url") or p.get("image_front_small_url") or p.get("image_url") or ""
-                if candidate.startswith("http"):
-                    img_trovata = candidate
-                    break
+            for item in r.json().get("products", []):
+                candidate = item.get("image_front_url") or item.get("image_front_small_url") or item.get("image_url") or ""
+                if not candidate.startswith("http"):
+                    continue
+                sc = _punteggio_pertinenza(marca, prodotto, item)
+                if sc > miglior_score:
+                    miglior_score = sc
+                    miglior_url = candidate
     except Exception:
         pass
 
-    cache[chiave_img] = img_trovata
-    return img_trovata
+    cache[chiave_img] = miglior_url
+    return miglior_url
+
 
 
 def calcola_prezzo_unitario(valore: float, unita: str, prezzo: float):
