@@ -65,7 +65,7 @@ def scan_part(client,pdf,context):
     from google.genai import types
     for attempt in range(2):
         try:
-            r=client.models.generate_content(model=MODEL,contents=[PROMPT+'\nContesto date: '+json.dumps(context),types.Part.from_bytes(data=pdf,mime_type='application/pdf')],config=types.GenerateContentConfig(response_mime_type='application/json',temperature=0,max_output_tokens=8192))
+            r=client.models.generate_content(model=MODEL,contents=[PROMPT+'\nContesto date: '+json.dumps(context),types.Part.from_bytes(data=pdf,mime_type='application/pdf')],config=types.GenerateContentConfig(response_mime_type='application/json',temperature=0,max_output_tokens=16384))
             d=json.loads(r.text)
             if not isinstance(d.get('offers'),list): raise ValueError('risposta non valida')
             return d
