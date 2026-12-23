@@ -1,0 +1,36 @@
+name: SpesaVicino PDF scan
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '35 5 * * *'
+  push:
+    paths:
+      - '.github/workflows/spesavicino.yml'
+permissions:
+  contents: write
+concurrency:
+  group: spesavicino-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install google-genai pypdf requests
+      - run: python spesavicino_scan.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SV_BATCH_LIMIT: '8'
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/spesavicino-feed.json data/spesavicino-cache.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update SpesaVicino scan"
+          git pull --rebase
+          git push
+
