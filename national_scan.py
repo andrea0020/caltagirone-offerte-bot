@@ -12,7 +12,17 @@ import scan
 import requests
 from flyer_crop import photo_plan
 
-HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'}}
+HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'},
+       'DECO':{'supermercatideco.gruppoarena.it'},
+       'SUPERCONVENIENTE':{'superconveniente.gruppoarena.it'},
+       'TODIS':{'www.todis.it'},'COOP':{'publish-p132368-e1284002.adobeaemcloud.com'}}
+STORE_HOSTS={'ARD':{'www.arddiscount.it'},'LIDL':{'www.lidl.it'},
+             'DECO':{'supermercatideco.gruppoarena.it'},
+             'SUPERCONVENIENTE':{'superconveniente.gruppoarena.it'},
+             'TODIS':{'www.todis.it'},'COOP':{'coopetruria.coop.it'}}
+PREFIXES={'ARD':('ard-',),'LIDL':('lidl-',),'DECO':('arena-',),'SUPERCONVENIENTE':('superconveniente-',),'TODIS':('todis-',),'COOP':('coop-etruria-',)}
+def canonical_brand(value):
+    return str(value or '').upper().replace('Ò','O')
 CATEGORIES=set('DISPENSA PASTA CASA DOLCI FRESCHI BEVANDE VINI SURGELATI ALTRO'.split())
 
 def exact_url(value,retailer):
@@ -26,14 +36,14 @@ def compile_jobs(catalog,known_sha=None):
     jobs=[]
     for doc,rows in catalog['documents'].items():
         if not rows or not all(x.get('verified') is True for x in rows):continue
-        retailer=str(rows[0].get('store') or doc.split('-')[0]).upper()
+        retailer=canonical_brand(rows[0].get('store') or doc.split('-')[0])
         if retailer not in HOSTS:continue
         scopes=[]
         for sid,links in catalog['bindings'].items():
             for link in links:
                 if link.get('doc')!=doc:continue
                 store=directory.get(sid,{})
-                if store.get('store','').upper()!=retailer or link.get('storeURL')!=store.get('url') or not scan.valid_date(link.get('checked')):continue
+                if canonical_brand(store.get('store'))!=retailer or link.get('storeURL')!=store.get('url') or not scan.valid_date(link.get('checked')):continue
                 scopes.append({'storeId':sid,'storeURL':store['url'],'checked':link['checked']})
         if not scopes:continue
         urls={x['source'].split('#page=')[0] for x in rows}
@@ -121,11 +131,16 @@ def job_valid(job,today):
     if not isinstance(job,dict) or not exact_url(job.get('url',''),job.get('retailer')):return False
     if not valid_period(job.get('start'),job.get('end')) or job['end']<today.isoformat():return False
     if not job.get('scope') or not isinstance(job.get('doc'),str):return False
-    retailer=job['retailer'];expected='www.arddiscount.it' if retailer=='ARD' else 'www.lidl.it'
+    if job.get('retailer') in ('TODIS','COOP'):
+        proof=job.get('catalogSourceURL','');host=urlsplit(proof).hostname
+        if job['retailer']=='TODIS' and (host!='www.todis.it' or not urlsplit(proof).path.endswith('_ACC.pdf') or urlsplit(job['url']).path.endswith('_ACC.pdf')):return False
+        if job['retailer']=='COOP' and host!='coopetruria.coop.it':return False
+        if not job.get('scopeProof'):return False
+    retailer=job['retailer'];expected=STORE_HOSTS.get(retailer,set())
     for scope in job['scope']:
-        if not isinstance(scope,dict) or not str(scope.get('storeId','')).lower().startswith(retailer.lower()+'-'):return False
+        if not isinstance(scope,dict) or not str(scope.get('storeId','')).lower().startswith(PREFIXES.get(retailer,())):return False
         if not scan.valid_date(scope.get('checked')) or scope['checked']>today.isoformat():return False
-        if urlsplit(scope.get('storeURL','')).hostname!=expected:return False
+        if urlsplit(scope.get('storeURL','')).hostname not in expected:return False
     digest=job.get('sha256')
     return not digest or bool(re.fullmatch(r'[0-9a-f]{64}',digest))
 
@@ -251,6 +266,6 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
                 rows.append(x)
         done=len(e['nationalBatches'])
         state[doc].update(status='complete' if done==(n+4)//5 else 'pending',pagesRead=done,offers=len(rows))
-        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status']))
+        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
