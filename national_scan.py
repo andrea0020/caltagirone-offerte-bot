@@ -1,0 +1,256 @@
+"""Document-level national queue, using the existing serialized scanner's quota.
+Only exact retailer scope verified ahead of time; no images or personal data written.
+AI results are REVIEW CANDIDATES, never silently inserted into the public catalogue.
+"""
+import hashlib,io,json,re,time
+from pathlib import Path
+from datetime import date,datetime,timezone
+from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
+from collections import Counter
+import scan
+import requests
+from flyer_crop import photo_plan
+
+HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'}}
+CATEGORIES=set('DISPENSA PASTA CASA DOLCI FRESCHI BEVANDE VINI SURGELATI ALTRO'.split())
+
+def exact_url(value,retailer):
+    p=urlsplit(value)
+    return p.scheme=='https' and p.hostname in HOSTS.get(retailer,set()) and p.port in (None,443) and not p.username and not p.password and not p.fragment and p.path.lower().endswith('.pdf')
+
+def compile_jobs(catalog,known_sha=None):
+    """Only existing reviewed public bindings and dates are eligible, never guessed national scope."""
+    known_sha=known_sha or {}
+    directory={x['id']:x for x in catalog['directory']}
+    jobs=[]
+    for doc,rows in catalog['documents'].items():
+        if not rows or not all(x.get('verified') is True for x in rows):continue
+        retailer=str(rows[0].get('store') or doc.split('-')[0]).upper()
+        if retailer not in HOSTS:continue
+        scopes=[]
+        for sid,links in catalog['bindings'].items():
+            for link in links:
+                if link.get('doc')!=doc:continue
+                store=directory.get(sid,{})
+                if store.get('store','').upper()!=retailer or link.get('storeURL')!=store.get('url') or not scan.valid_date(link.get('checked')):continue
+                scopes.append({'storeId':sid,'storeURL':store['url'],'checked':link['checked']})
+        if not scopes:continue
+        urls={x['source'].split('#page=')[0] for x in rows}
+        starts={x['start'] for x in rows};ends={x['end'] for x in rows}
+        if len(urls)!=1:continue
+        url=next(iter(urls));start=min(starts);end=max(ends)
+        # Lidl rows can start on individual days; title verifies the outer dates.
+        if retailer=='LIDL':
+            match=re.search(r'Offerte-valide-dal-(\d{2})-(\d{2})-al-(\d{1,2})-(\d{2})',url)
+            if not match or (int(start[8:]),int(start[5:7]),int(end[8:]),int(end[5:7]))!=tuple(map(int,match.groups())):continue
+        elif len(starts)!=1 or len(ends)!=1:continue
+        if not exact_url(url,retailer) or not valid_period(start,end):continue
+        jobs.append(dict(doc=doc,retailer=retailer,url=url,start=start,end=end,
+                         sha256=known_sha.get(url),scope=sorted(scopes,key=lambda x:x['storeId'])))
+    return sorted(jobs,key=lambda x:x['doc'])
+
+def valid_period(a,b):
+    a,b=scan.valid_date(a),scan.valid_date(b)
+    return bool(a and b and a<=b and (b-a).days<=45)
+
+def quota_day(now=None):
+    return (now or datetime.now(timezone.utc)).astimezone(ZoneInfo('America/Los_Angeles')).date().isoformat()
+
+def daily_cap(now=None):
+    now=now or datetime.now(timezone.utc)
+    until=datetime.fromisoformat('2026-12-29T15:40:00+00:00')
+    return 450 if now<until else 100
+
+def scheduler(cache,today,quota=None):
+    s=cache.setdefault('_scheduler_v1',{})
+    stamp=quota or today.isoformat()
+    if s.get('quotaTimezone')!='America/Los_Angeles':
+        # Conservative migration: retain existing usage on first Pacific quota day.
+        s['quotaTimezone']='America/Los_Angeles';s['budgetDay']=stamp
+        s['dailyBatchesUsed']=max(int(s.get('dailyBatchesUsed',0)),8 if quota else 0)
+    elif s.get('budgetDay')!=stamp:
+        s['budgetDay']=stamp;s['dailyBatchesUsed']=0;s.pop('haltAI',None)
+    return s
+
+def paced(scan_fn,cache,persist,*,interval=45,clock=time.time,sleep=time.sleep):
+    """Same wrapper passed to both national and legacy flows, persists last attempt timestamp."""
+    interval=max(45,min(120,int(interval)))
+    def invoke(client,pdf,context):
+        s=cache['_scheduler_v1'];last=float(s.get('lastRequestAt',0))
+        delay=interval-(clock()-last)
+        if delay>0:sleep(delay)
+        s['lastRequestAt']=clock();persist(cache)
+        try:return scan_fn(client,pdf,context)
+        except Exception as exc:
+            code=getattr(exc,'code',None) or getattr(exc,'status_code',None)
+            if str(code) in ('401','403','429') or re.search(r'(?<!\d)(401|403|429)(?!\d)|RESOURCE_EXHAUSTED|PERMISSION_DENIED|UNAUTHENTICATED',str(exc),re.I):
+                s['haltAI']=True;persist(cache)
+            raise
+    return invoke
+
+def clean_candidate(x,job,digest,absolute_page,*,batch_start,batch_count,raw,today):
+    if not isinstance(x,dict):return None
+    local=x.get('page')
+    if type(local) is not int or not 1<=local<=batch_count or absolute_page!=batch_start+local:return None
+    p=scan.num(x.get('price'));name=x.get('name')
+    if isinstance(x.get('price'),bool) or not p or not isinstance(name,str) or not name.strip() or len(name)>200:return None
+    if not isinstance(x.get('format'),str) or not x['format'].strip() or len(x['format'])>80:return None
+    if any(not isinstance(x.get(k,''),str) or len(x.get(k,''))>300 for k in ('brand','detail','condition')):return None
+    a=x.get('start') or job['start'];b=x.get('end') or job['end']
+    if not valid_period(a,b) or not job['start']<=a<=b<=job['end']:return None
+    category=x.get('category','ALTRO')
+    if category not in CATEGORIES:category='ALTRO'
+    item=dict(store=job['retailer'],name=name.strip(),brand=x.get('brand','').strip(),
+              detail=x.get('detail','').strip(),format=x['format'].strip(),price=p,
+              category=category,condition=x.get('condition','').strip(),
+              start=a,end=b,observed=today.isoformat(),source=job['url']+'#page='+str(absolute_page),
+              sourceType='scan',verified=False,base=None,baseType='',document=digest)
+    identity=json.dumps([digest,absolute_page]+[item[k] for k in ('name','brand','detail','format','price','condition','start','end')],ensure_ascii=False)
+    item['id']='nat-'+hashlib.sha256(identity.encode()).hexdigest()[:24]
+    # Keep printed-prior claim separately pending review; do not generate or publish an estimate.
+    ref=scan.num(x.get('printed_prior'))
+    if ref and ref>p and not isinstance(x.get('printed_prior'),bool):item['printedPriorCandidate']=ref
+    try:
+        plan=photo_plan(item,x.get('photo'),digest=digest,page=absolute_page,url=job['url'],raw=raw)
+        if plan:item['photoCandidate']=plan
+    except Exception:pass
+    return item
+
+def job_valid(job,today):
+    if not isinstance(job,dict) or not exact_url(job.get('url',''),job.get('retailer')):return False
+    if not valid_period(job.get('start'),job.get('end')) or job['end']<today.isoformat():return False
+    if not job.get('scope') or not isinstance(job.get('doc'),str):return False
+    retailer=job['retailer'];expected='www.arddiscount.it' if retailer=='ARD' else 'www.lidl.it'
+    for scope in job['scope']:
+        if not isinstance(scope,dict) or not str(scope.get('storeId','')).lower().startswith(retailer.lower()+'-'):return False
+        if not scan.valid_date(scope.get('checked')) or scope['checked']>today.isoformat():return False
+        if urlsplit(scope.get('storeURL','')).hostname!=expected:return False
+    digest=job.get('sha256')
+    return not digest or bool(re.fullmatch(r'[0-9a-f]{64}',digest))
+
+def legacy_candidates(entry,job,digest,batch_start,batch_count,raw,today):
+    res=[]
+    for item in entry.get('offers',[]):
+        try:
+            page=int(item['source'].rsplit('#page=',1)[1])
+            if not batch_start<page<=batch_start+batch_count or item.get('document')!=digest:continue
+            x=dict(item,page=page-batch_start,printed_prior=item.get('base') if item.get('baseType','').startswith('Prezzo precedente stampato') else None)
+            v=clean_candidate(x,job,digest,page,batch_start=batch_start,batch_count=batch_count,raw=raw,today=today)
+            if v:res.append(v)
+        except (ValueError,TypeError,KeyError):continue
+    return res
+
+def hydrate_legacy(entry,store,address,url,digest):
+    """Legacy rows only when the legacy exact store discovery already proved this SAME PDF."""
+    if not entry.get('nationalBatches'):return
+    rows=list(entry.get('offers',[]))
+    for batch in entry['nationalBatches'].values():
+        for r in batch.get('rows',[]):
+            p=int(r['source'].rsplit('#page=',1)[1])
+            x={k:v for k,v in r.items() if k not in ('photoCandidate','printedPriorCandidate')}
+            x.update(city='Caltagirone',cap='95041',zone='',store=store,address=address,
+                     source=url+'#page='+str(p),base=None,baseType='')
+            x['id']='scan-'+hashlib.sha256((scan.key(x)+store+str(x['price'])+x['start']+x['end']).encode()).hexdigest()[:20]
+            rows.append(x)
+    entry['offers']=list({x['id']:x for x in reversed(rows)}.values())
+
+def download_national(url):
+    # Whole official Lidl PDFs may be >40MB; bounded download, then <=5-page batches.
+    with requests.get(url,timeout=(15,90),stream=True,headers={'User-Agent':'SpesaVicino/1.0'}) as r:
+        r.raise_for_status();out=bytearray()
+        if not any(exact_url(r.url,brand) for brand in HOSTS):raise ValueError('redirect not allowlisted')
+        for chunk in r.iter_content(65536):
+            out.extend(chunk)
+            if len(out)>80_000_000:raise ValueError('PDF too large')
+    if not out.startswith(b'%PDF-'):raise ValueError('not PDF')
+    return bytes(out)
+
+def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,scan_fn=scan.scan_part,
+                 persist=lambda _:None,daily_limit=100,download_limit=20,quota=None):
+    from pypdf import PdfReader,PdfWriter
+    today_str=today.isoformat();s=scheduler(cache,today,quota)
+    daily_limit=min(450,max(0,int(daily_limit)))
+    remain=max(0,min(int(budget),daily_limit-int(s.get('dailyBatchesUsed',0))))
+    state=s.setdefault('nationalJobs',{});run={};downloaded={};blocked=set();results=[]
+    # Interleave editions instead of exhausting one document. Future dates sorted
+    # before today's expiring leaflet, with broadest verified scope first.
+    eligible=[j for j in jobs if job_valid(j,today)]
+    eligible.sort(key=lambda j:(j['end']==today_str,-len(j['scope']),j['doc']))
+    for j in eligible:
+        st=state.setdefault(j['doc'],{});st.update(status='queued',url=j['url'],start=j['start'],end=j['end'],scopeCount=len(j['scope']))
+    persist(cache)
+    for j in eligible:
+        if len(downloaded)>=download_limit and j['url'] not in downloaded:continue
+        try:
+            if j['url'] not in downloaded:downloaded[j['url']]=download_fn(j['url'])
+            raw=downloaded[j['url']];digest=hashlib.sha256(raw).hexdigest()
+            if j.get('sha256') and j['sha256']!=digest:raise ValueError('document hash changed')
+            pdf=PdfReader(io.BytesIO(raw));n=len(pdf.pages)
+            if not 0<n<=150:raise ValueError('page limit')
+            e=cache.setdefault(digest,{'pages':{},'campaign':{},'offers':[]})
+            e.setdefault('nationalBatches',{})
+            if e.get('campaign') and e['campaign']!={'start':j['start'],'end':j['end']}:
+                # A legacy mistaken date must not contaminate verified national dates.
+                state[j['doc']]['legacyDateConflict']=True
+            else:e['campaign']={'start':j['start'],'end':j['end']}
+            run[j['doc']]=(j,raw,digest,pdf,n,e)
+            state[j['doc']].update(digest=digest,pagesTotal=(n+4)//5)
+            if any((b['start'],b['end'])!=(j['start'],j['end']) for b in e['nationalBatches'].values()):
+                del run[j['doc']];raise ValueError('same hash date conflict')
+        except Exception as exc:state[j['doc']].update(status='blocked: PDF/hash',error=type(exc).__name__)
+    persist(cache)
+    while True:
+        progress=False
+        for doc,(j,raw,digest,pdf,n,e) in run.items():
+            batches=e['nationalBatches'];pages=e.setdefault('pages',{})
+            pending=[k for k in range(0,n,5) if str(k) not in batches and (digest,k) not in blocked]
+            if not pending:continue
+            k=pending[0];bcount=min(5,n-k);key=str(k)
+            if key in pages:
+                rows=legacy_candidates(e,j,digest,k,bcount,raw,today)
+                batches[key]=dict(rows=rows,origin='legacy-cache',count=len(rows),start=j['start'],end=j['end'])
+                progress=True;persist(cache);continue
+            if remain<=0 or s.get('haltAI'):continue
+            w=PdfWriter();out=io.BytesIO()
+            for pg in pdf.pages[k:k+bcount]:w.add_page(pg)
+            w.write(out)
+            if out.tell()>15_000_000:
+                blocked.add((digest,k));state[doc]['error']='batch too large for safe inline request';progress=True;continue
+            # Charge before the call; failures and crash cannot bypass quota.
+            remain-=1;s['dailyBatchesUsed']=int(s.get('dailyBatchesUsed',0))+1;persist(cache);progress=True
+            try:
+                reply=scan_fn(client,out.getvalue(),{'start':j['start'],'end':j['end']})
+                if not isinstance(reply,dict) or not isinstance(reply.get('offers'),list):raise ValueError('response')
+                # A contradictory campaign returned by model is rejected as a whole.
+                if (reply.get('start') and reply['start']!=j['start']) or (reply.get('end') and reply['end']!=j['end']):raise ValueError('campaign mismatch')
+                rows=[]
+                for x in reply['offers']:
+                    if not isinstance(x,dict) or type(x.get('page')) is not int:continue
+                    r=clean_candidate(x,j,digest,k+x['page'],batch_start=k,batch_count=bcount,raw=raw,today=today)
+                    if r:rows.append(r)
+                rows=list({x['id']:x for x in rows}.values())
+                if reply['offers'] and not rows:raise ValueError('no valid rows')
+                batches[key]=dict(rows=rows,origin='national-AI',count=len(rows),start=j['start'],end=j['end'])
+                pages[key]=True
+            except Exception as exc:
+                blocked.add((digest,k));state[doc]['error']=type(exc).__name__
+            persist(cache)
+        if not progress:break
+    for doc,(j,raw,digest,pdf,n,e) in run.items():
+        rows=[]
+        for key,b in sorted(e['nationalBatches'].items(),key=lambda x:int(x[0])):
+            if (b['start'],b['end'])!=(j['start'],j['end']):continue
+            for r in b['rows']:
+                # Same SHA may have multiple exact retailer document URLs; bind
+                # only this verified job's own scope and exact official URL.
+                x={**r,'source':j['url']+'#page='+r['source'].rsplit('#page=',1)[1]}
+                x['docId']=r['id'];x.pop('id',None)
+                photo=x.pop('photoCandidate',None)
+                if photo and photo.get('source')==j['url']:x['photoCandidate']=photo
+                rows.append(x)
+        done=len(e['nationalBatches'])
+        state[doc].update(status='complete' if done==(n+4)//5 else 'pending',pagesRead=done,offers=len(rows))
+        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status']))
+    persist(cache)
+    return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain

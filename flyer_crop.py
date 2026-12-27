@@ -9,12 +9,17 @@ from decimal import Decimal
 FIELDS=('brand','name','format','price','start','end','source')
 PHOTO_PROMPT="""
 Per ogni offerta, nello STESSO JSON fornisci anche "photo": null oppure
-{"product_box":[x0,y0,x1,y1],"label_box":[x0,y0,x1,y1],"certainty":"high",
+{"product_box":[x0,y0,x1,y1],"outline_box":[x0,y0,x1,y1],"complete_package":true,"label_box":[x0,y0,x1,y1],"certainty":"high",
 "brand":"identica a brand","name":"identico a name","format":"identico a format","price":0.0}.
 Coordinate INTERE normalizzate 0..1000 rispetto alla pagina intera (origine alto-sinistra,
 x orizzontale, y verticale; [sinistra,alto,destra,basso]). product_box racchiude
-ESATTAMENTE solo la foto della referenza o confezione, NON prezzo, scritte del
-volantino oppure prodotti adiacenti. label_box racchiude invece SOLO il cartellino
+l’intera foto della referenza o confezione, con almeno un piccolo margine attorno al
+profilo intero del prodotto, NON prezzo, scritte del volantino o prodotti adiacenti.
+outline_box è il contorno completo visibile (dalla cima al fondo; per una bottiglia
+include tappo, collo, corpo, etichetta e base). Mai ritagliare solo collo, etichetta,
+porzione della scatola o pezzo non completo. complete_package è true SOLO se tutti
+i bordi sono visibili, non tagliati da pagina, grafica o altri prodotti. Se invece
+il prodotto è parzialmente visibile usa null, senza immaginare i pezzi mancanti. label_box racchiude invece SOLO il cartellino
 della medesima offerta, contenente nome, formato e prezzo. Identifica il legame nel
 layout, non indovinarlo. Usa null se confezione/taglio ambiguo, se diversi gusti o
 varianti non corrispondono alla foto, se più prodotti sovrapposti, se il formato
@@ -53,12 +58,18 @@ def validate_photo(item,proposal,*,digest,page,url,raw):
     if digest!=hashlib.sha256(raw).hexdigest() or item.get('document')!=digest:return None
     parsed=urlsplit(url)
     if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or item.get('source')!=url+'#page='+str(page) or not isinstance(page,int) or page<1:return None
-    if not isinstance(proposal,dict) or proposal.get('certainty')!='high':return None
+    if not isinstance(proposal,dict) or proposal.get('certainty')!='high' or proposal.get('complete_package') is not True:return None
     if not all(proposal.get(k)==item[k] for k in ('brand','name','format')) or positive(proposal.get('price'))!=positive(item['price']):return None
     # Mixed variants/crops and unlabeled brands are deliberately rejected.
     if re.search(r'\b(?:vari tipi|vari gusti|vari formati|assortit\w*|oppure)\b|[/]',item['name'],re.I):return None
     a,b=box(proposal.get('product_box'),product=True),box(proposal.get('label_box'),product=False)
-    if a is None or b is None or overlap(a,b)>.08 or not close(a,b):return None
+    outline=box(proposal.get('outline_box'),product=True)
+    if a is None or b is None or outline is None or overlap(a,b)>.08 or not close(a,b):return None
+    # Full product silhouette must be demonstrably inside the proposed crop,
+    # and away from the original page boundaries. A touching edge fails closed.
+    mx=max(3,round((a[2]-a[0])*.012));my=max(3,round((a[3]-a[1])*.012))
+    if not(a[0]+mx<=outline[0]<outline[2]<=a[2]-mx and a[1]+my<=outline[1]<outline[3]<=a[3]-my):return None
+    if min(outline[0],outline[1],1000-outline[2],1000-outline[3])<3:return None
     return a,b
 def photo_plan(item,proposal,*,digest,page,url,raw):
     """Persist only normalized exact geometry and identity in the price cache.
@@ -67,8 +78,8 @@ def photo_plan(item,proposal,*,digest,page,url,raw):
     geom=validate_photo(item,proposal,digest=digest,page=page,url=url,raw=raw)
     if not geom:return None
     a,b=geom
-    return {'version':1,'docId':item['id'],'documentSHA':digest,'page':page,'source':url,
-            'product_box':list(a),'label_box':list(b),'certainty':'high',
+    return {'version':2,'docId':item['id'],'documentSHA':digest,'page':page,'source':url,
+            'product_box':list(a),'outline_box':proposal['outline_box'],'complete_package':True,'label_box':list(b),'certainty':'high',
             **{k:item[k] for k in ('brand','name','format','price','start','end')}}
 def ocr(im):
     stream=io.BytesIO();im.save(stream,'PNG')
@@ -115,7 +126,7 @@ def crop_candidates(raw, digest, entries, output, *, ocr_fn=None):
             if not (20<=size.width<=4000 and 20<=size.height<=4000):continue
             cropid=hashlib.sha256(json.dumps([digest,page,a],separators=(',',':')).encode()).hexdigest()
             file=out/(cropid+'.webp');meta=out/(cropid+'.json')
-            identity={k:item[k] for k in FIELDS};identity.update(docId=item['id'],documentSHA=digest,page=page,productBox=list(a),labelBox=list(b),imageEvidence=url+'#page='+str(page),candidateStatus='review_pending')
+            identity={k:item[k] for k in FIELDS};identity.update(docId=item['id'],documentSHA=digest,page=page,productBox=list(a),outlineBox=proof['outline_box'],completePackage=True,labelBox=list(b),imageEvidence=url+'#page='+str(page),candidateStatus='review_pending')
             if file.exists() and meta.exists():
                 try:
                     old=json.loads(meta.read_text())
@@ -138,7 +149,7 @@ def crop_candidates(raw, digest, entries, output, *, ocr_fn=None):
                     labelscale=min(4,1800/max(size.width*(b[2]-b[0])/1000,size.height*(b[3]-b[1])/1000))
                     label=render(b,labelscale)
                     independently_consistent=label_evidence(item,ocr_fn(label),ocr_fn(im))
-                im.thumbnail((360,360));tmp=file.with_suffix('.tmp');im.save(tmp,'WEBP',quality=84);tmp.replace(file)
+                im.thumbnail((324,324));canvas=Image.new('RGB',(360,360),'white');canvas.paste(im,((360-im.width)//2,(360-im.height)//2));tmp=file.with_suffix('.tmp');canvas.save(tmp,'WEBP',quality=84);tmp.replace(file)
                 identity.update(image=file.name,imageSHA=hashlib.sha256(file.read_bytes()).hexdigest(),ocrCorroborated=independently_consistent)
                 atomic_json(meta,identity);records[item['id']]=identity
             except Exception:
