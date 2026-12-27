@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '35 5,13,21 * * *'
     # Extra slots only on the sprint calendar dates. The first step also gates the exact UTC window/year.
-    - cron: '05 */2 27-29 12 *'
+    - cron: '05 * 27-29 12 *'
   push:
     paths:
       - '.github/workflows/spesavicino.yml'
@@ -31,13 +31,13 @@ jobs:
           now=$(date -u +%s)
           start=$(date -u -d '2026-12-27 15:40:00 UTC' +%s)
           stop=$(date -u -d '2026-12-29 15:40:00 UTC' +%s)
-          if [ "$TRIGGER_SCHEDULE" = '05 */2 27-29 12 *' ] && { [ "$now" -lt "$start" ] || [ "$now" -ge "$stop" ]; }; then
+          if [ "$TRIGGER_SCHEDULE" = '05 * 27-29 12 *' ] && { [ "$now" -lt "$start" ] || [ "$now" -ge "$stop" ]; }; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo 'run=true' >> "$GITHUB_OUTPUT"
           if [ "$now" -ge "$start" ] && [ "$now" -lt "$stop" ]; then
-            echo 'SV_BATCH_LIMIT=45' >> "$GITHUB_ENV"
+            echo 'SV_BATCH_LIMIT=50' >> "$GITHUB_ENV"
           else
             echo 'SV_BATCH_LIMIT=34' >> "$GITHUB_ENV"
           fi
