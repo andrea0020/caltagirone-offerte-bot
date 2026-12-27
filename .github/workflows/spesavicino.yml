@@ -8,6 +8,8 @@ on:
   push:
     paths:
       - '.github/workflows/spesavicino.yml'
+      - 'data/national-ai-jobs.json'
+      - 'national_scan.py'
 permissions:
   contents: write
 concurrency:
@@ -85,3 +87,4 @@ jobs:
             sleep "$((attempt * 3))"
           done
           exit 1
+

@@ -15,18 +15,25 @@ from flyer_crop import photo_plan
 HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'},
        'DECO':{'supermercatideco.gruppoarena.it'},
        'SUPERCONVENIENTE':{'superconveniente.gruppoarena.it'},
-       'TODIS':{'www.todis.it'},'COOP':{'publish-p132368-e1284002.adobeaemcloud.com'}}
+       'TODIS':{'www.todis.it'},'COOP':{'publish-p132368-e1284002.adobeaemcloud.com'},
+       'DESPAR':{'s3-eu-west-1.amazonaws.com','static.volantinosmart.it'}}
 STORE_HOSTS={'ARD':{'www.arddiscount.it'},'LIDL':{'www.lidl.it'},
              'DECO':{'supermercatideco.gruppoarena.it'},
              'SUPERCONVENIENTE':{'superconveniente.gruppoarena.it'},
-             'TODIS':{'www.todis.it'},'COOP':{'coopetruria.coop.it'}}
-PREFIXES={'ARD':('ard-',),'LIDL':('lidl-',),'DECO':('arena-',),'SUPERCONVENIENTE':('superconveniente-',),'TODIS':('todis-',),'COOP':('coop-etruria-',)}
+             'TODIS':{'www.todis.it'},'COOP':{'coopetruria.coop.it'},'DESPAR':{'www.desparsicilia.it'}}
+PREFIXES={'ARD':('ard-',),'LIDL':('lidl-',),'DECO':('arena-',),'SUPERCONVENIENTE':('superconveniente-',),'TODIS':('todis-',),'COOP':('coop-etruria-',),'DESPAR':('despar-',)}
 def canonical_brand(value):
     return str(value or '').upper().replace('Ò','O')
 CATEGORIES=set('DISPENSA PASTA CASA DOLCI FRESCHI BEVANDE VINI SURGELATI ALTRO'.split())
 
 def exact_url(value,retailer):
     p=urlsplit(value)
+    if retailer=='DESPAR':
+        if p.hostname=='s3-eu-west-1.amazonaws.com':
+            if not re.fullmatch(r'/ergon-sicilia/catalog/catalogs/pdf/[A-Za-z0-9._-]+\.pdf',p.path):return False
+        elif p.hostname=='static.volantinosmart.it':
+            if not re.fullmatch(r'/publications/pub_\d+_[a-z0-9]+/volantino\.pdf',p.path):return False
+        if p.query:return False
     return p.scheme=='https' and p.hostname in HOSTS.get(retailer,set()) and p.port in (None,443) and not p.username and not p.password and not p.fragment and p.path.lower().endswith('.pdf')
 
 def compile_jobs(catalog,known_sha=None):
@@ -136,6 +143,13 @@ def job_valid(job,today):
         if job['retailer']=='TODIS' and (host!='www.todis.it' or not urlsplit(proof).path.endswith('_ACC.pdf') or urlsplit(job['url']).path.endswith('_ACC.pdf')):return False
         if job['retailer']=='COOP' and host!='coopetruria.coop.it':return False
         if not job.get('scopeProof'):return False
+    if job.get('retailer')=='DESPAR':
+        proof=urlsplit(job.get('catalogSourceURL',''))
+        if proof.scheme!='https' or not job.get('scopeProof') or not job.get('sha256'):return False
+        if urlsplit(job['url']).hostname=='static.volantinosmart.it':
+            if proof.hostname!='volantino.desparsicilia.it' or not re.fullmatch(r'/preview/pub_\d+_[a-z0-9]+',proof.path):return False
+            if proof.path.split('/')[-1]!=urlsplit(job['url']).path.split('/')[2]:return False
+        elif proof.hostname!='www.desparsicilia.it' or not re.fullmatch(r'/pages/sfogliabile/\d+/',proof.path):return False
     retailer=job['retailer'];expected=STORE_HOSTS.get(retailer,set())
     for scope in job['scope']:
         if not isinstance(scope,dict) or not str(scope.get('storeId','')).lower().startswith(PREFIXES.get(retailer,())):return False
@@ -269,3 +283,4 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
         results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
+
