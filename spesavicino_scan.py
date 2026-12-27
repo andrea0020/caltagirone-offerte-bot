@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from html.parser import HTMLParser
 import requests
+from flyer_crop import PHOTO_PROMPT,photo_plan,crop_candidates,ocr
 
 ROOT = Path(os.environ.get("SV_ROOT", "."))
 FEED = ROOT / "docs/spesavicino-feed.json"
@@ -87,7 +88,7 @@ def scan_part(client,pdf,context):
     from google.genai import types
     # One API request per charged batch. Failed requests stay pending; do not
     # retry invisibly and exceed the daily 8-request guard.
-    r=client.models.generate_content(model=MODEL,contents=[PROMPT+'\nContesto date: '+json.dumps(context),types.Part.from_bytes(data=pdf,mime_type='application/pdf')],config=types.GenerateContentConfig(response_mime_type='application/json',temperature=0,max_output_tokens=16384))
+    r=client.models.generate_content(model=MODEL,contents=[PROMPT+PHOTO_PROMPT+'\nContesto date: '+json.dumps(context),types.Part.from_bytes(data=pdf,mime_type='application/pdf')],config=types.GenerateContentConfig(response_mime_type='application/json',temperature=0,max_output_tokens=16384))
     d=json.loads(r.text)
     if not isinstance(d.get('offers'),list): raise ValueError('risposta non valida')
     return d
@@ -160,13 +161,28 @@ def fair_scan(cache,client,budget,*,sources=None,discover_fn=discover,download_f
                     data=scan_fn(client,out.getvalue(),entry['campaign'])
                     a,b=valid_date(data.get('start')),valid_date(data.get('end'))
                     if a and b and a<=b and (b-a).days<=45:entry['campaign']={'start':a.isoformat(),'end':b.isoformat()}
-                    accepted=[]
+                    accepted=[]; photo_requests=[]
                     for x in data.get('offers',[]):
                         if not isinstance(x,dict):continue
                         pn=x.get('page')
                         if not isinstance(pn,int) or not 1<=pn<=min(5,n-j):continue
                         item=validate(x,entry['campaign'],store,address,u,digest,j+pn)
-                        if item:accepted.append(item)
+                        if item:
+                            accepted.append(item)
+                            plan=photo_plan(item,x.get('photo'),digest=digest,page=j+pn,url=u,raw=raw)
+                            if plan:
+                                item['photoCandidate']=plan
+                                photo_requests.append((item,plan,j+pn,u))
+                            else:item['photoCandidateState']='pending_manual_or_future_scan'
+                    # Product crops are generated from the same PDF bytes AFTER the same model call.
+                    # The review-only directory is never public and image failure never costs another token.
+                    if os.getenv('SV_ENABLE_PHOTO_CANDIDATES','0')=='1' and photo_requests:
+                        try:
+                            candidates=crop_candidates(raw,digest,photo_requests,Path(os.getenv('SV_CROP_DIR',str(ROOT/'data/private-flyer-crops'))),ocr_fn=ocr if os.getenv('SV_CROP_OCR','0')=='1' else None)
+                            for item in accepted:
+                                if item['id'] in candidates:item['imageCandidate']=candidates[item['id']]
+                                else:item['photoCandidateState']='pending_manual_or_future_scan'
+                        except Exception as e:print(store,'crop candidati',type(e).__name__)
                     existing={x['id'] for x in entry['offers']}
                     entry['offers'] += list({x['id']:x for x in accepted if x['id'] not in existing}.values())
                     if accepted or (not data.get('offers') and entry['campaign']):entry['pages'][str(j)]=True
@@ -204,6 +220,7 @@ def run():
     for e in cache.values():
         if not isinstance(e,dict) or not isinstance(e.get('offers'),list):continue
         for x in e['offers']:
+            x={k:v for k,v in x.items() if k not in ('imageCandidate','photoCandidateState','photoCandidate')}
             if x['end']<cutoff:continue
             if x.get('store')=='ARD' and e.get('ard_bindings'):
                 for address,url in e['ard_bindings'].items():
