@@ -2,7 +2,7 @@ name: SpesaVicino PDF scan
 on:
   workflow_dispatch:
   schedule:
-    - cron: '35 5 * * *'
+    - cron: '35 5,13,21 * * *'
   push:
     paths:
       - '.github/workflows/spesavicino.yml'
@@ -21,10 +21,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install google-genai pypdf requests
+      - name: Respect the existing daily scan budget during cutover
+        run: |
+          if [ "$(TZ=Europe/Rome date +%F)" = "2026-12-27" ]; then
+            echo "SV_BATCH_LIMIT=0" >> "$GITHUB_ENV"
+          else
+            echo "SV_BATCH_LIMIT=3" >> "$GITHUB_ENV"
+          fi
       - run: python spesavicino_scan.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SV_BATCH_LIMIT: '8'
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
