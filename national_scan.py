@@ -143,7 +143,13 @@ def job_valid(job,today):
     variant=job.get('scopeType')
     direct_todis=job.get('retailer')=='TODIS' and variant=='todis-official-locator-direct'
     radenza=job.get('retailer')=='COOP' and variant=='coop-radenza-official-directory'
-    if variant and not (direct_todis or radenza):return False
+    arena_direct=job.get('retailer') in ('DECO','SUPERCONVENIENTE') and variant=='arena-official-store-direct'
+    if variant and not (direct_todis or radenza or arena_direct):return False
+    if arena_direct:
+        retailer=job['retailer'];host=next(iter(HOSTS[retailer]));u=urlsplit(job['url']);proof=job.get('scopeProof');digest=job.get('sha256')
+        if job.get('catalogSourceURL')!='https://'+host+'/punti-vendita/' or not re.fullmatch(r'/wp-content/uploads/volantini/[A-Za-z0-9._-]+\.pdf',u.path) or u.query or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):return False
+        if not isinstance(proof,dict) or proof.get('method')!='official-arena-branch-direct-pdf' or proof.get('declaredStoreCount')!=len(job['scope']) or proof.get('printedStart')!=job['start'] or proof.get('printedEnd')!=job['end'] or proof.get('documentSHA')!=digest or proof.get('coverMethod') not in ('pdf-text','cover-ocr'):return False
+        if len({v.get('storeId') for v in job['scope'] if isinstance(v,dict)})!=len(job['scope']):return False
     if job.get('retailer') in ('TODIS','COOP'):
         proof=job.get('catalogSourceURL','');host=urlsplit(proof).hostname
         if not job.get('scopeProof'):return False
@@ -177,6 +183,11 @@ def job_valid(job,today):
             u=urlsplit(scope.get('storeURL',''))
             if u.scheme!='https' or u.hostname!='coopgrupporadenza.it' or u.port not in (None,443) or u.username or u.password or u.query or u.fragment or not u.path.startswith('/punti-vendita/'):return False
             if scope.get('campaignURL')!=job['catalogSourceURL']:return False
+        elif arena_direct:
+            u=urlsplit(scope.get('storeURL',''));code=re.fullmatch(r'/punti-vendita/([a-z0-9-]+)-(\d+)/',u.path)
+            if u.scheme!='https' or u.hostname not in expected or u.port not in (None,443) or u.username or u.password or u.query or u.fragment or not code:return False
+            if (retailer=='DECO' and sid!='arena-'+code.group(2)) or (retailer=='SUPERCONVENIENTE' and sid!=u.path.strip('/').split('/')[-1]):return False
+            if scope.get('flyerURL')!=job['url'] or not re.fullmatch(r'[0-9a-f]{64}',str(scope.get('storeEvidenceSHA',''))):return False
         elif direct_todis:
             if not re.fullmatch(r'todis-\d+',sid) or scope.get('storeURL')!='https://www.todis.it/negozi-e-volantini/':return False
             u=urlsplit(scope.get('campaignURL',''))

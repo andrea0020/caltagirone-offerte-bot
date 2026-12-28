@@ -51,8 +51,16 @@ jobs:
         if: steps.sprint_window.outputs.run == 'true'
         with:
           python-version: '3.12'
-      - run: pip install google-genai pypdf requests
+      - run: pip install google-genai pypdf requests pymupdf pillow
         if: steps.sprint_window.outputs.run == 'true'
+      - name: Install local cover OCR (no AI request)
+        if: steps.sprint_window.outputs.run == 'true'
+        run: command -v tesseract || (sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr)
+      - name: Refresh Arena direct branch flyer editions before the single scanner
+        if: steps.sprint_window.outputs.run == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: python arena_discovery.py --jobs data/national-ai-jobs.json --state data/arena-discovery-state.json --report data/arena-discovery-report.json --max-pages 80 --max-pdfs 6
       - name: Reserve the shared daily quota durably before any model calls
         if: steps.sprint_window.outputs.run == 'true'
         run: |
@@ -60,7 +68,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python reserve_quota.py "$SV_QUOTA_LEASE" "$SV_BATCH_LIMIT"
           git add data/spesavicino-cache.json
-          git commit -m "Reserve SpesaVicino free-tier scan capacity"
+          for f in data/national-ai-jobs.json data/arena-discovery-state.json data/arena-discovery-report.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          git commit -m "Reserve SpesaVicino free-tier scan capacity and persist verified Arena discovery"
           git fetch origin main
           git rebase origin/main
           git push origin HEAD:main
