@@ -15,7 +15,7 @@ from flyer_crop import photo_plan
 HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'},
        'DECO':{'supermercatideco.gruppoarena.it'},
        'SUPERCONVENIENTE':{'superconveniente.gruppoarena.it'},
-       'TODIS':{'www.todis.it'},'COOP':{'publish-p132368-e1284002.adobeaemcloud.com'},
+       'TODIS':{'www.todis.it'},'COOP':{'publish-p132368-e1284002.adobeaemcloud.com','app.coopgrupporadenza.it'},
        'DESPAR':{'s3-eu-west-1.amazonaws.com','static.volantinosmart.it'}}
 STORE_HOSTS={'ARD':{'www.arddiscount.it'},'LIDL':{'www.lidl.it'},
              'DECO':{'supermercatideco.gruppoarena.it'},
@@ -28,6 +28,8 @@ CATEGORIES=set('DISPENSA PASTA CASA DOLCI FRESCHI BEVANDE VINI SURGELATI ALTRO'.
 
 def exact_url(value,retailer):
     p=urlsplit(value)
+    if retailer=='COOP' and p.hostname=='app.coopgrupporadenza.it':
+        return p.scheme=='https' and p.port in (None,443) and not p.username and not p.password and not p.fragment and not p.query and bool(re.fullmatch(r'/api/frontend/volantino/scarica-pdf/0/\d+',p.path))
     if retailer=='DESPAR':
         if p.hostname=='s3-eu-west-1.amazonaws.com':
             if not re.fullmatch(r'/ergon-sicilia/catalog/catalogs/pdf/[A-Za-z0-9._-]+\.pdf',p.path):return False
@@ -138,11 +140,26 @@ def job_valid(job,today):
     if not isinstance(job,dict) or not exact_url(job.get('url',''),job.get('retailer')):return False
     if not valid_period(job.get('start'),job.get('end')) or job['end']<today.isoformat():return False
     if not job.get('scope') or not isinstance(job.get('doc'),str):return False
+    variant=job.get('scopeType')
+    direct_todis=job.get('retailer')=='TODIS' and variant=='todis-official-locator-direct'
+    radenza=job.get('retailer')=='COOP' and variant=='coop-radenza-official-directory'
+    if variant and not (direct_todis or radenza):return False
     if job.get('retailer') in ('TODIS','COOP'):
         proof=job.get('catalogSourceURL','');host=urlsplit(proof).hostname
-        if job['retailer']=='TODIS' and (host!='www.todis.it' or not urlsplit(proof).path.endswith('_ACC.pdf') or urlsplit(job['url']).path.endswith('_ACC.pdf')):return False
-        if job['retailer']=='COOP' and host!='coopetruria.coop.it':return False
         if not job.get('scopeProof'):return False
+        if direct_todis:
+            u=urlsplit(job['url'])
+            if proof!='https://www.todis.it/volantini/' or not job.get('sha256') or u.path.endswith('_ACC.pdf') or not re.fullmatch(r'/wp-content/uploads/\d{4}/\d{2}/OS_\d+_\d{4}_[A-Z0-9_-]+\.pdf',u.path) or (u.query and not re.fullmatch(r'x\d+',u.query)):return False
+            if not isinstance(job['scopeProof'],dict) or job['scopeProof'].get('declaredStoreCount')!=len(job['scope']) or job['scopeProof'].get('method')!='official-locator-cta-direct-pdf':return False
+            if len({s.get('storeId') for s in job['scope'] if isinstance(s,dict)})!=len(job['scope']):return False
+        elif radenza:
+            u=urlsplit(job['url'])
+            if proof!='https://coopgrupporadenza.it/volantini/' or u.hostname!='app.coopgrupporadenza.it' or not job.get('sha256'):return False
+            if not isinstance(job['scopeProof'],dict) or job['scopeProof'].get('method')!='official-campaign-store-list' or job['scopeProof'].get('campaignId')!=u.path.rsplit('/',1)[-1] or job['scopeProof'].get('declaredStoreCount')!=len(job['scope']):return False
+            if len({s.get('storeId') for s in job['scope'] if isinstance(s,dict)})!=len(job['scope']):return False
+        else:
+            if job['retailer']=='TODIS' and (host!='www.todis.it' or not urlsplit(proof).path.endswith('_ACC.pdf') or urlsplit(job['url']).path.endswith('_ACC.pdf')):return False
+            if job['retailer']=='COOP' and (host!='coopetruria.coop.it' or urlsplit(job['url']).hostname=='app.coopgrupporadenza.it'):return False
     if job.get('retailer')=='DESPAR':
         proof=urlsplit(job.get('catalogSourceURL',''))
         if proof.scheme!='https' or not job.get('scopeProof') or not job.get('sha256'):return False
@@ -152,9 +169,19 @@ def job_valid(job,today):
         elif proof.hostname!='www.desparsicilia.it' or not re.fullmatch(r'/pages/sfogliabile/\d+/',proof.path):return False
     retailer=job['retailer'];expected=STORE_HOSTS.get(retailer,set())
     for scope in job['scope']:
-        if not isinstance(scope,dict) or not str(scope.get('storeId','')).lower().startswith(PREFIXES.get(retailer,())):return False
+        if not isinstance(scope,dict):return False
+        sid=str(scope.get('storeId',''))
+        if not (re.fullmatch(r'coop-\d+',sid) if radenza else sid.lower().startswith(PREFIXES.get(retailer,()))):return False
         if not scan.valid_date(scope.get('checked')) or scope['checked']>today.isoformat():return False
-        if urlsplit(scope.get('storeURL','')).hostname not in expected:return False
+        if radenza:
+            u=urlsplit(scope.get('storeURL',''))
+            if u.scheme!='https' or u.hostname!='coopgrupporadenza.it' or u.port not in (None,443) or u.username or u.password or u.query or u.fragment or not u.path.startswith('/punti-vendita/'):return False
+            if scope.get('campaignURL')!=job['catalogSourceURL']:return False
+        elif direct_todis:
+            if not re.fullmatch(r'todis-\d+',sid) or scope.get('storeURL')!='https://www.todis.it/negozi-e-volantini/':return False
+            u=urlsplit(scope.get('campaignURL',''))
+            if u.scheme!='https' or u.hostname not in ('todis.it','www.todis.it') or u.port not in (None,443) or u.username or u.password or u.query or u.fragment or not re.fullmatch(r'/volantini(?:/|-)[a-z0-9-]+/?',u.path):return False
+        elif urlsplit(scope.get('storeURL','')).hostname not in expected:return False
     digest=job.get('sha256')
     return not digest or bool(re.fullmatch(r'[0-9a-f]{64}',digest))
 
@@ -196,7 +223,7 @@ def download_national(url):
     return bytes(out)
 
 def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,scan_fn=scan.scan_part,
-                 persist=lambda _:None,daily_limit=100,download_limit=20,quota=None):
+                 persist=lambda _:None,daily_limit=100,download_limit=40,quota=None):
     from pypdf import PdfReader,PdfWriter
     today_str=today.isoformat();s=scheduler(cache,today,quota)
     daily_limit=min(450,max(0,int(daily_limit)))
@@ -283,4 +310,5 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
         results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
+
 
