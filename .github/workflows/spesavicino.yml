@@ -3,8 +3,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '35 5,13,21 * * *'
-    # Extra slots only on the sprint calendar dates. The first step also gates the exact UTC window/year.
-    - cron: '05 * 27-29 12 *'
   push:
     paths:
       - '.github/workflows/spesavicino.yml'
