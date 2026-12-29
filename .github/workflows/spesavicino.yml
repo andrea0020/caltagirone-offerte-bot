@@ -9,6 +9,9 @@ on:
       - '.github/workflows/spesavicino.yml'
       - 'data/national-ai-jobs.json'
       - 'national_scan.py'
+      - 'scan.py'
+      - 'flyer_coverage.py'
+      - 'test_flyer_coverage.py'
 permissions:
   contents: write
 concurrency:
@@ -42,6 +45,9 @@ jobs:
       - name: Install local cover OCR (no AI request)
         if: steps.sprint_window.outputs.run == 'true'
         run: command -v tesseract || (sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr)
+      - name: Test coverage accounting and bounded review retries
+        if: steps.sprint_window.outputs.run == 'true'
+        run: python -m unittest -q test_flyer_coverage.py
       - name: Refresh Arena direct branch flyer editions before the single scanner
         if: steps.sprint_window.outputs.run == 'true'
         continue-on-error: true

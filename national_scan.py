@@ -11,6 +11,7 @@ from collections import Counter
 import scan
 import requests
 from flyer_crop import photo_plan
+from flyer_coverage import OCRBudget,audit_document,physical_pages,retryable_empty_pages
 
 HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'},
        'DECO':{'supermercatideco.gruppoarena.it'},
@@ -264,7 +265,7 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
                 state[j['doc']]['legacyDateConflict']=True
             else:e['campaign']={'start':j['start'],'end':j['end']}
             run[j['doc']]=(j,raw,digest,pdf,n,e)
-            state[j['doc']].update(digest=digest,pagesTotal=(n+4)//5)
+            state[j['doc']].update(digest=digest,pagesTotal=n,batchesTotal=(n+4)//5)
             if any((b['start'],b['end'])!=(j['start'],j['end']) for b in e['nationalBatches'].values()):
                 del run[j['doc']];raise ValueError('same hash date conflict')
         except Exception as exc:state[j['doc']].update(status='blocked: PDF/hash',error=type(exc).__name__)
@@ -306,6 +307,43 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
                 blocked.add((digest,k));state[doc]['error']=type(exc).__name__
             persist(cache)
         if not progress:break
+    # Independent page evidence, using only existing PDF bytes and a bounded local OCR budget.
+    # A returned five-page batch is not evidence that every page/product was captured.
+    ocr_budget=OCRBudget(max_pages=24,max_seconds=100)
+    retry_budget=min(4,remain)
+    for doc,(j,raw,digest,pdf,n,e) in run.items():
+        batches=e['nationalBatches']
+        keys=[key for key,b in batches.items() if (b['start'],b['end'])==(j['start'],j['end'])]
+        existing=[r for key in keys for r in batches[key]['rows']]
+        covered=physical_pages(keys,n)
+        audit=audit_document(raw,e,existing,n,covered,ocr_budget)
+        # One charged, page-specific retry for a strongly indicated empty page.
+        # Reserve and persist the attempt BEFORE calling the same paced scanner.
+        # Never replace older candidates or consume an additional independent quota.
+        for pn in retryable_empty_pages(audit,e):
+            if retry_budget<=0 or remain<=0 or s.get('haltAI'):break
+            key=str(((pn-1)//5)*5)
+            if key not in batches:continue
+            w=PdfWriter();out=io.BytesIO();w.add_page(pdf.pages[pn-1]);w.write(out)
+            if out.tell()>15_000_000:continue
+            attempts=e['pageCoverageRetriesV1'];attempts[str(pn)]=dict(status='attempted',date=today_str)
+            retry_budget-=1;remain-=1;s['dailyBatchesUsed']=int(s.get('dailyBatchesUsed',0))+1;persist(cache)
+            try:
+                reply=scan_fn(client,out.getvalue(),{'start':j['start'],'end':j['end'],'focus':'Una pagina rimasta senza offerte estratte: trova tutte le offerte leggibili, non una selezione.'})
+                if not isinstance(reply,dict) or not isinstance(reply.get('offers'),list):raise ValueError('response')
+                if (reply.get('start') and reply['start']!=j['start']) or (reply.get('end') and reply['end']!=j['end']):raise ValueError('campaign mismatch')
+                added=[]
+                for x in reply['offers']:
+                    if not isinstance(x,dict) or type(x.get('page')) is not int or x['page']!=1:continue
+                    r=clean_candidate(x,j,digest,pn,batch_start=pn-1,batch_count=1,raw=raw,today=today)
+                    if r:added.append(r)
+                old=batches[key]['rows'];seen={x['id'] for x in old}
+                new=[r for r in {x['id']:x for x in added}.values() if r['id'] not in seen]
+                old.extend(new);batches[key]['count']=len(old)
+                attempts[str(pn)].update(status='review-candidates' if new else 'still-unresolved',added=len(new))
+            except Exception as exc:
+                attempts[str(pn)].update(status='failed-review-required',error=type(exc).__name__)
+            persist(cache)
     for doc,(j,raw,digest,pdf,n,e) in run.items():
         rows=[]
         for key,b in sorted(e['nationalBatches'].items(),key=lambda x:int(x[0])):
@@ -318,9 +356,12 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
                 photo=x.pop('photoCandidate',None)
                 if photo and photo.get('source')==j['url']:x['photoCandidate']=photo
                 rows.append(x)
-        done=len(e['nationalBatches'])
-        state[doc].update(status='complete' if done==(n+4)//5 else 'pending',pagesRead=done,offers=len(rows))
-        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
+        keys=[key for key,b in e['nationalBatches'].items() if (b['start'],b['end'])==(j['start'],j['end'])]
+        # Recompute after focused retries from cached evidence (no second OCR pass).
+        audit=audit_document(raw,e,rows,n,physical_pages(keys,n),OCRBudget(0))
+        batches_complete=not audit['missingScanPages']
+        state[doc].update(status=audit['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,pagesProcessed=audit['pagesProcessed'],batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,offers=len(rows),coverage=audit)
+        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,coverage=audit,catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
 
