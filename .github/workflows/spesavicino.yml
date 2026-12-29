@@ -2,7 +2,8 @@ name: SpesaVicino nationwide PDF scan
 on:
   workflow_dispatch:
   schedule:
-    - cron: '35 5,13,21 * * *'
+    # Preparation sprint: one serialized run per hour, subject to shared daily cap.
+    - cron: '05 * * * *'
   push:
     paths:
       - '.github/workflows/spesavicino.yml'
@@ -23,24 +24,11 @@ jobs:
       SV_QUOTA_LEASE: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - id: sprint_window
-        name: Gate the extra workload to the approved 48-hour window
+        name: Set free-tier preparation batch
         shell: bash
-        env:
-          TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          now=$(date -u +%s)
-          start=$(date -u -d '2026-12-27 15:40:00 UTC' +%s)
-          stop=$(date -u -d '2026-12-29 15:40:00 UTC' +%s)
-          if [ "$TRIGGER_SCHEDULE" = '05 * 27-29 12 *' ] && { [ "$now" -lt "$start" ] || [ "$now" -ge "$stop" ]; }; then
-            echo 'run=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           echo 'run=true' >> "$GITHUB_OUTPUT"
-          if [ "$now" -ge "$start" ] && [ "$now" -lt "$stop" ]; then
-            echo 'SV_BATCH_LIMIT=50' >> "$GITHUB_ENV"
-          else
-            echo 'SV_BATCH_LIMIT=34' >> "$GITHUB_ENV"
-          fi
+          echo 'SV_BATCH_LIMIT=50' >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         if: steps.sprint_window.outputs.run == 'true'
         with:

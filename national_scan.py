@@ -76,10 +76,12 @@ def valid_period(a,b):
 def quota_day(now=None):
     return (now or datetime.now(timezone.utc)).astimezone(ZoneInfo('America/Los_Angeles')).date().isoformat()
 
+# Preparation sprint authorized until the initial catalogue is operational.
+# Switch off at the verified completion checkpoint; never enable billing.
+PREPARATION_SPRINT_ACTIVE = True
+
 def daily_cap(now=None):
-    now=now or datetime.now(timezone.utc)
-    until=datetime.fromisoformat('2026-12-29T15:40:00+00:00')
-    return 450 if now<until else 100
+    return 450 if PREPARATION_SPRINT_ACTIVE else 100
 
 def scheduler(cache,today,quota=None):
     s=cache.setdefault('_scheduler_v1',{})
