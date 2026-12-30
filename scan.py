@@ -245,6 +245,15 @@ def run():
         raise ValueError('GitHub AI run requires a persisted reservation')
     else:reserved=0
     budget=min(reserved,50,max(0,int(os.getenv('SV_BATCH_LIMIT','0'))),max(0,cap-int(state.get('dailyBatchesUsed',0))))
+    if os.getenv('GITHUB_ACTIONS')=='true' and lease_id and reserved:
+        # A terminated runner may not execute the final GitHub persistence step.
+        # The periodic snapshots preserve work while still charging the whole lease.
+        from scan_checkpoint import DurableCheckpoint
+        actual=int(state['dailyBatchesUsed'])
+        checkpoint=DurableCheckpoint(CACHE,lease_id,actual+reserved,actual)
+        def persist(v):
+            write_json(CACHE,v)
+            checkpoint.maybe(v)
     paced_scan=paced(scan_part,cache,persist,interval=max(45,int(os.getenv('SV_AI_PACE_SECONDS','45'))))
     qpath=ROOT/os.getenv('SV_NATIONAL_QUEUE','data/national-ai-jobs.json')
     jobs=read_json(qpath,[])
@@ -280,5 +289,6 @@ def run():
     write_json(CACHE,cache)
     print('Offerte attive',len(active),'lotti residui',budget,'AI quota day',quota,'AI count',state['dailyBatchesUsed'],'AI cap',cap,'national documents',len(national['jobs']))
 if __name__=='__main__':run()
+
 
 

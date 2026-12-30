@@ -10,6 +10,8 @@ on:
       - 'data/national-ai-jobs.json'
       - 'national_scan.py'
       - 'scan.py'
+      - 'scan_checkpoint.py'
+      - 'test_scan_checkpoint.py'
       - 'flyer_coverage.py'
       - 'test_flyer_coverage.py'
 permissions:
@@ -20,7 +22,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 115
+    timeout-minutes: 60
     env:
       SV_AI_PACE_SECONDS: '45'
       SV_ENABLE_PHOTO_CANDIDATES: '0'
@@ -31,7 +33,7 @@ jobs:
         shell: bash
         run: |
           echo 'run=true' >> "$GITHUB_OUTPUT"
-          echo 'SV_BATCH_LIMIT=50' >> "$GITHUB_ENV"
+          echo 'SV_BATCH_LIMIT=18' >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         if: steps.sprint_window.outputs.run == 'true'
         with:
@@ -47,7 +49,7 @@ jobs:
         run: command -v tesseract || (sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr)
       - name: Test coverage accounting and bounded review retries
         if: steps.sprint_window.outputs.run == 'true'
-        run: python -m unittest -q test_flyer_coverage.py
+        run: python -m unittest -q test_flyer_coverage.py test_scan_checkpoint.py
       - name: Refresh Arena direct branch flyer editions before the single scanner
         if: steps.sprint_window.outputs.run == 'true'
         continue-on-error: true
@@ -69,8 +71,10 @@ jobs:
           git push origin HEAD:main
       - name: Scan unique verified national editions, then local remaining work
         if: steps.sprint_window.outputs.run == 'true'
-        timeout-minutes: 95
-        run: python spesavicino_scan.py
+        timeout-minutes: 43
+        # Stop the child well before the runner deadline so the always() save
+        # can retain atomically written batches even after a timeout.
+        run: timeout --signal=TERM --kill-after=15s 38m python -u spesavicino_scan.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - name: Persist scan results and quota accounting even after a failed scan
@@ -90,4 +94,5 @@ jobs:
             sleep "$((attempt * 3))"
           done
           exit 1
+
 
