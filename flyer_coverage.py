@@ -3,6 +3,7 @@ No model/API calls, no publication, no raw OCR text retained.
 A price signal is evidence for review, NOT a count of products or proof of coverage.
 """
 import re, subprocess, time
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from collections import defaultdict
 
@@ -89,6 +90,49 @@ def physical_pages(batch_keys,n):
         out.update(range(start+1,min(n,start+5)+1))
     return out
 
+# Date sub-windows printed inside a campaign can differ from its cover.
+# These signals only quarantine candidates for review; they never infer
+# a date from a neighboring page, overwrite a row, or trigger an AI retry.
+DATE_HEADING=re.compile(r'\b(?:da|dal)\s+(?:(?:luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\s+)?(\d{1,2})\s*/\s*(\d{1,2})(?![\d/])(?:\s+(?:al|fino\s+al)\s+(\d{1,2})\s*/\s*(\d{1,2})(?![\d/]))?',re.I)
+
+def campaign_period(entry):
+    try:
+        p=entry['campaign'];a=date.fromisoformat(p['start']);b=date.fromisoformat(p['end'])
+        if a<=b and (b-a).days<=90:return a,b
+    except (KeyError,TypeError,ValueError):pass
+    return None
+
+def page_date_windows(text,period):
+    if period is None:return []
+    a,b=period
+    def candidates(day,month):
+        found=[]
+        for year in range(a.year,b.year+1):
+            try:
+                dt=date(year,int(month),int(day))
+                if a<=dt<=b:found.append(dt)
+            except ValueError:pass
+        return found
+    windows=set()
+    for m in DATE_HEADING.finditer(str(text)):
+        starts=candidates(m[1],m[2])
+        if len(starts)!=1:continue
+        ends=candidates(m[3],m[4]) if m[3] else []
+        if m[3] and (len(ends)!=1 or ends[0]<starts[0]):continue
+        windows.add((starts[0].isoformat(),ends[0].isoformat() if ends else ''))
+    return [dict(start=s,end=e or None) for s,e in sorted(windows)]
+
+def date_diagnostics(result,windows,rows):
+    if not windows:return result
+    ids=[]
+    for r in rows:
+        start=r.get('start');end=r.get('end')
+        if not isinstance(start,str) or not isinstance(end,str):continue
+        if not any(w['start']<=start<=end and (w['end'] is None or end<=w['end']) for w in windows):
+            if isinstance(r.get('docId'),str):ids.append(r['docId'])
+            else:ids.append(str(r.get('name',''))[:100])
+    return dict(result,printedDateWindows=windows,dateReviewRequired=len(windows)>1 or (bool(rows) and any(w['end'] is None for w in windows)) or bool(ids),dateMismatchRows=sorted(set(ids)))
+
 def page_status(page,scanned,evidence,rows):
     # Distinct candidate rows; multiple stores/identical facts do not inflate coverage.
     unique={(str(r.get('brand','')),str(r.get('name','')),str(r.get('format','')),str(r.get('condition','')),cents(r.get('price')),str(r.get('start','')),str(r.get('end',''))) for r in rows}
@@ -113,6 +157,13 @@ def page_status(page,scanned,evidence,rows):
 def audit_document(raw,entry,rows,n,scanned,ocr_budget):
     # Entry is keyed by exact PDF SHA outside this function. Same immutable bytes reuse proof.
     cache=entry.setdefault('pageCoverageEvidenceV1',{})
+    period=campaign_period(entry)
+    date_cache=entry.setdefault('pageDateEvidenceV1',{})
+    if period is not None:
+        date_key=[p.isoformat() for p in period]
+        if date_cache.get('campaign')!=date_key:
+            date_cache.clear();date_cache.update(campaign=date_key,pages={})
+    dates=date_cache.get('pages',{}) if period is not None else {}
     by_page=defaultdict(list)
     for row in rows:
         page=row_page(row)
@@ -128,16 +179,21 @@ def audit_document(raw,entry,rows,n,scanned,ocr_budget):
                     current=read_page(doc[page-1],ocr_budget)
                     # Retry local OCR only when not yet attempted; don't rerun identical failures hourly.
                     cache[key]=current
-                result.append(page_status(page,page in scanned,cache.get(key),by_page[page]))
+                if period is not None and page in scanned and key not in dates:
+                    try:dates[key]=page_date_windows(doc[page-1].get_text("text"),period)
+                    except Exception:pass
+                s=page_status(page,page in scanned,cache.get(key),by_page[page])
+                result.append(date_diagnostics(s,dates.get(key,[]) if page in scanned else [],by_page[page]))
     except Exception:
-        result=[page_status(page,page in scanned,cache.get(str(page)),by_page[page]) for page in range(1,n+1)]
+        result=[date_diagnostics(page_status(page,page in scanned,cache.get(str(page)),by_page[page]),dates.get(str(page),[]) if page in scanned else [],by_page[page]) for page in range(1,n+1)]
     missing=[r['page'] for r in result if r['state']=='not-processed']
     pending=[r['page'] for r in result if r['state']=='pending-evidence']
     suspect=[r['page'] for r in result if r['state']=='possible-gap']
-    review=[r['page'] for r in result if r['state'] not in ('not-processed','price-signals-explained')]
+    date_review=[r['page'] for r in result if r.get('dateReviewRequired')]
+    review=[r['page'] for r in result if r['state'] not in ('not-processed','price-signals-explained') or r.get('dateReviewRequired')]
     # This metric is intentionally NOT 'complete'; one-to-many prices and OCR omissions mean manual/independent ground truth still required.
     status='pending' if missing else ('audit-pending' if pending else ('review-needed' if review else 'scanned-review-required'))
-    return dict(version=VERSION,status=status,pagesTotal=n,pagesProcessed=len(scanned),pagesWithCandidates=sum(bool(r['candidateRows']) for r in result),missingScanPages=missing,pendingEvidencePages=pending,suspectPages=suspect,reviewPages=review,pages=result,completenessProven=False)
+    return dict(version=VERSION,status=status,pagesTotal=n,pagesProcessed=len(scanned),pagesWithCandidates=sum(bool(r['candidateRows']) for r in result),missingScanPages=missing,pendingEvidencePages=pending,suspectPages=suspect,reviewPages=review,dateReviewPages=date_review,dateMismatchRows=sum(len(r.get('dateMismatchRows',[])) for r in result),pages=result,completenessProven=False)
 
 def retryable_empty_pages(audit,entry):
     """High-signal empty pages only; at most one charged focused retry per exact PDF SHA and page.

@@ -6,7 +6,7 @@ import importlib.util,sys,types
 # Tests inject all network suppliers; optional stub keeps these offline tests runnable locally.
 if importlib.util.find_spec('requests') is None:sys.modules['requests']=types.ModuleType('requests')
 import national_scan,scan
-from flyer_coverage import OCRBudget,audit_document,physical_pages,price_evidence,retryable_empty_pages
+from flyer_coverage import OCRBudget,audit_document,physical_pages,price_evidence,retryable_empty_pages,page_date_windows,date_diagnostics
 
 def synthetic_pdf():
     doc=fitz.open()
@@ -28,6 +28,38 @@ def row(price,page,brand='Marca',name='Prodotto'):
     return dict(name=name,brand=brand,detail='',format='500 g',condition='',category='DISPENSA',price=price,page=page,start='2026-12-28',end='2027-01-03',photo=None)
 
 class Coverage(unittest.TestCase):
+    def test_date_window_cross_year_and_mixed(self):
+        p=(date(2026,12,28),date(2027,1,6))
+        w=page_date_windows('Da lunedì 28/12 al 6/01\nDa mercoledì 30/12 al 3/01\nDa lunedì 4/01',p)
+        self.assertEqual(w,[{'start':'2026-12-28','end':'2027-01-06'},{'start':'2026-12-30','end':'2027-01-03'},{'start':'2027-01-04','end':None}])
+        a=date_diagnostics({},w,[{'docId':'a','start':'2026-12-28','end':'2027-01-06'}])
+        self.assertTrue(a['dateReviewRequired']) # mixed page requires review even though whole-campaign match exists
+        self.assertEqual(a['dateMismatchRows'],[])
+        self.assertEqual(page_date_windows('da 31/02 al 6/01; da 4/01/2027; 53/2026',p),[])
+
+    def test_future_page_dates_quarantine_cached_candidates_no_ai(self):
+        doc=fitz.open()
+        for line in ['Da lunedi 4/01 al 6/01','Da lunedi 28/12 al 6/01','Da lunedi 4/01','Da lunedi 28/12 al 3/01','No date heading']:
+            p=doc.new_page(width=600,height=800)
+            p.insert_text((50,50),line+'\nProdotto EUR 1,99',fontsize=15)
+            p.insert_textbox(fitz.Rect(50,150,550,450),('Informazioni prodotto confezione speciale supermercato. '*4))
+        raw=doc.tobytes();entry={'campaign':{'start':'2026-12-28','end':'2027-01-06'}}
+        rows=[dict(row(1.99,n),docId=str(n),source='https://x#page='+str(n),end='2027-01-06') for n in range(1,6)]
+        original=copy.deepcopy(rows)
+        a=audit_document(raw,entry,rows,5,set(range(1,6)),OCRBudget(0))
+        self.assertEqual(a['dateReviewPages'],[1,3,4])
+        self.assertEqual(a['dateMismatchRows'],3)
+        self.assertEqual(a['pages'][0]['dateMismatchRows'],['1'])
+        self.assertEqual(a['pages'][1]['dateMismatchRows'],[])
+        self.assertNotIn('printedDateWindows',a['pages'][4])
+        self.assertEqual(rows,original)
+        self.assertEqual(retryable_empty_pages(a,entry),[])
+        dates=copy.deepcopy(entry['pageDateEvidenceV1'])
+        rows[0]['start']='2027-01-04'
+        b=audit_document(raw,entry,rows,5,set(range(1,6)),OCRBudget(0))
+        self.assertEqual(b['dateMismatchRows'],2)
+        self.assertEqual(entry['pageDateEvidenceV1'],dates)
+
     def test_price_semantics_conservative(self):
         e=price_evidence('€ 1,99\nanziché € 4,99\n€ 5,00/kg\n2,99 per litro\n3,99\nprezzo precedente: 6,99\n14.12.2026\n0,00\nrisparmio: 0,50')
         self.assertEqual(e['strong'],[199])
