@@ -11,6 +11,7 @@ from collections import Counter
 import scan
 import requests
 from flyer_crop import photo_plan
+from revision_batch import fingerprints, recover, approved_seed, valid as valid_revision_fingerprint
 from flyer_coverage import OCRBudget,audit_document,physical_pages,retryable_empty_pages
 
 HOSTS={'ARD':{'media.etihub.it'},'LIDL':{'assets.leaflets.schwarz'},
@@ -243,12 +244,15 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
     daily_limit=min(450,max(0,int(daily_limit)))
     remain=max(0,min(int(budget),daily_limit-int(s.get('dailyBatchesUsed',0))))
     state=s.setdefault('nationalJobs',{});run={};downloaded={};blocked=set();results=[]
+    previous={k:dict(v) for k,v in state.items() if isinstance(v,dict)}
+    fingerprint_pages_left=200
     # Interleave editions instead of exhausting one document. Future dates sorted
     # before today's expiring leaflet, with broadest verified scope first.
     eligible=[j for j in jobs if job_valid(j,today)]
     eligible.sort(key=lambda j:(j['end']==today_str,-len(j['scope']),j['doc']))
     for j in eligible:
         st=state.setdefault(j['doc'],{});st.update(status='queued',url=j['url'],start=j['start'],end=j['end'],scopeCount=len(j['scope']))
+        st.pop('reusedExactRevisionBatches',None);st.pop('reusedExactRevisionPages',None)
     persist(cache)
     for j in eligible:
         if len(downloaded)>=download_limit and j['url'] not in downloaded:continue
@@ -264,6 +268,35 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
                 # A legacy mistaken date must not contaminate verified national dates.
                 state[j['doc']]['legacyDateConflict']=True
             else:e['campaign']={'start':j['start'],'end':j['end']}
+            # The exact prior job scope is preserved before resetting queue state.
+            # Bounded deterministic fingerprints are candidate-cache optimizations only.
+            if j['retailer']=='LIDL' and n<=100:
+                try:
+                    if not valid_revision_fingerprint(e.get('revisionFingerprintV1'),digest,j,n) and n<=fingerprint_pages_left:
+                        fingerprint_pages_left-=n
+                        meta=fingerprints(raw,j,n)
+                        if meta:e['revisionFingerprintV1']=meta
+                    prior=previous.get(j['doc'],{});old_digest=prior.get('digest')
+                    old_entry=None
+                    if (old_digest and old_digest!=digest and all(prior.get(k)==j[k] for k in ('url','start','end')) and old_digest in cache):
+                        old_entry=cache[old_digest]
+                    # A narrowly pinned, independently retained source-pair may seed
+                    # the fingerprints for a previously cached edition. The new
+                    # raw PDF is still independently fingerprinted now.
+                    if old_entry is None or not valid_revision_fingerprint(old_entry.get('revisionFingerprintV1'),old_digest,j,n):
+                        seeded=approved_seed(cache,j,digest,n)
+                        if seeded:old_digest,old_entry=seeded
+                    if old_entry is not None:
+                        recovered=recover(old_entry,old_digest,e,digest,j,n,
+                            lambda x,pn,k,count: clean_candidate(x,j,digest,pn,batch_start=k,batch_count=count,raw=raw,today=today))
+                        if recovered:
+                            e['nationalBatches'].update(recovered)
+                            e.setdefault('pages',{}).update({k:True for k in recovered})
+                            state[j['doc']]['reusedExactRevisionBatches']=len(recovered)
+                            state[j['doc']]['reusedExactRevisionPages']=sum(min(5,n-int(k)) for k in recovered)
+                except Exception:
+                    # No cache reuse on unavailable or ambiguous evidence.
+                    pass
             run[j['doc']]=(j,raw,digest,pdf,n,e)
             state[j['doc']].update(digest=digest,pagesTotal=n,batchesTotal=(n+4)//5)
             if any((b['start'],b['end'])!=(j['start'],j['end']) for b in e['nationalBatches'].values()):
@@ -361,8 +394,9 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
         audit=audit_document(raw,e,rows,n,physical_pages(keys,n),OCRBudget(0))
         batches_complete=not audit['missingScanPages']
         state[doc].update(status=audit['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,pagesProcessed=audit['pagesProcessed'],batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,offers=len(rows),coverage=audit)
-        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,coverage=audit,catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof')))
+        results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,coverage=audit,catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof'),reusedExactRevisionBatches=state[doc].get('reusedExactRevisionBatches',0),reusedExactRevisionPages=state[doc].get('reusedExactRevisionPages',0)))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
+
 
 
