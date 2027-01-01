@@ -72,7 +72,15 @@ def parse_locator(raw,retailer):
  data=json.loads(m[1]);out={};bad=0;conflicts=set()
  for x in data:
   try:
-   code=str(x['codice_pv']);url=x['url'];title=clean(x['title']);address,city,cap=(z.strip() for z in clean(x['content']).rsplit(',',2))
+   code=str(x['codice_pv']);url=x['url'];title=clean(x['title']);content=clean(x['content'])
+   address,city,cap=(z.strip() for z in content.rsplit(',',2))
+   # The official locator also has geocoder-style addresses with a country
+   # suffix. Accept only explicit CAP + municipality + matching title province.
+   if not re.fullmatch(r'\d{5}',cap):
+    tail=re.fullmatch(r'(.+?),\s*(\d{5})\s+(.+?)(?:,)?\s+([A-Z]{2}),\s*Italia',content)
+    head=re.fullmatch(r'.+? a (.+?) \(([A-Z]{2})\)',title)
+    if not tail or not head or norm(tail[3])!=norm(head[1]) or tail[4]!=head[2]:raise ValueError('ambiguous address suffix')
+    address,cap,city=tail[1].strip(),tail[2],head[1].strip()
    fmt=re.sub(r' a .*? \([A-Z]+\)$','',title).strip();lat,lng=float(x['lat']),float(x['lng'])
    if not re.fullmatch(r'\d+',code) or not valid_url(url,retailer) or not url.endswith('-'+code+'/') or not re.fullmatch(r'\d{5}',cap) or not address or not city or not (35<lat<48 and 5<lng<20):raise ValueError('locator identity')
    sid='arena-'+code if retailer=='DECO' else urlsplit(url).path.strip('/').split('/')[-1]
@@ -131,10 +139,18 @@ def cover_check(raw,wanted):
   if date_cover(text,wanted):return True,len(d),'pdf-text'
   rect=page.rect
   if not (20<rect.width<4000 and 20<rect.height<4000):return False,len(d),None
-  for clip,scale,psm in [(fitz.Rect(rect.x0,rect.y0+rect.height*.80,rect.x1,rect.y1),3,6),(rect,1.7,11),(fitz.Rect(rect.x0,rect.y0,rect.x1,rect.y0+rect.height*.42),3,6)]:
+  # Some city-specific SuperConveniente covers put the validity line below
+  # large store labels/title; broad OCR misses it or corrupts accented weekdays.
+  # Use bounded high-resolution central bands only after the standard checks.
+  # The same exact printed endpoint/year gate remains mandatory.
+  clips=[(fitz.Rect(rect.x0,rect.y0+rect.height*.80,rect.x1,rect.y1),3,6,18),(rect,1.7,11,18),(fitz.Rect(rect.x0,rect.y0,rect.x1,rect.y0+rect.height*.42),3,6,18)]
+  for lo,hi,psm in ((.30,.43,11),(.32,.44,6)):
+   band=fitz.Rect(rect.x0,rect.y0+rect.height*lo,rect.x1,rect.y0+rect.height*hi)
+   if band.width*4<=6000 and band.height*4<=3000 and band.width*band.height*16<=6_000_000:clips.append((band,4,psm,8))
+  for clip,scale,psm,timeout in clips:
    try:
     pix=page.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=clip,alpha=False);buf=io.BytesIO();Image.frombytes('RGB',(pix.width,pix.height),pix.samples).save(buf,'PNG')
-    r=subprocess.run(['tesseract','stdin','stdout','--psm',str(psm)],input=buf.getvalue(),capture_output=True,timeout=18,check=True)
+    r=subprocess.run(['tesseract','stdin','stdout','--psm',str(psm)],input=buf.getvalue(),capture_output=True,timeout=timeout,check=True)
     if date_cover(r.stdout.decode(errors='replace'),wanted):return True,len(d),'cover-ocr'
    except (OSError,ValueError,subprocess.SubprocessError):continue
   return False,len(d),None
@@ -242,3 +258,4 @@ def main():
  v,report=process(stores,state,t,fetch=fetch,local_pdfs=local,max_pages=max(0,min(250,a.max_pages)),max_pdfs=max(0,min(12,a.max_pdfs)),workers=a.workers)
  merged=merge_jobs(existing,v);atomic(a.jobs,merged);atomic(a.state,state);atomic(a.report,{**report,'date':t.isoformat(),'locators':meta,'jobs':[{'doc':x['doc'],'start':x['start'],'end':x['end'],'stores':len(x['scope']),'sha256':x['sha256']} for x in v]});print(json.dumps({**report,'locators':meta},ensure_ascii=False))
 if __name__=='__main__':main()
+
