@@ -108,6 +108,65 @@ def branch_links(raw,store):
  if p.canonical!=[store['storeURL']] or norm(' '.join(p.h1))!=norm(store['format']):raise ValueError('branch canonical/format mismatch')
  urls=sorted({urljoin(store['storeURL'],h) for h in p.href if valid_url(urljoin(store['storeURL'],h),retailer,'pdf')})
  return urls
+def branch_printed_address(raw,store):
+ # The canonical branch can display its real postal address while the locator
+ # marker uses a different reverse-geocoded street. Require both the branch's
+ # own H2 and its own single marker to independently agree on the civic address.
+ if store.get('retailer')!='SUPERCONVENIENTE':return None
+ try:
+  branch_links(raw,store)  # canonical and format must first be verified
+  text=raw.decode('utf-8','replace')
+  vals=re.findall(r'<div\s+class=["\']h2["\']\s*>([^<]+)</div>',text,re.I)
+  if len(vals)!=1:return None
+  m=re.fullmatch(r'(.+?)\s+(\d{5})\s*-\s*(.+?)\s*-\s*([A-Z]{2})',clean(vals[0]))
+  if not m:return None
+  address,cap,city,province=m.groups()
+  if cap!=store['cap'] or norm(city)!=norm(store['city']) or not re.search(r'[, ]\s*\d+[A-Za-z]?$',address) or len(address)>120:return None
+  marker=re.search(r'var\s+all_markers\s*=\s*(\[.*?\]);',text,re.S)
+  if not marker:return None
+  objs=json.loads(marker[1])
+  if len(objs)!=1:return None
+  obj=objs[0]
+  if obj.get('url')!=store['storeURL'] or norm(obj.get('title'))!=norm(store['format']):return None
+  parts=re.split(r'<br\s*/?>',obj.get('content',''),flags=re.I)
+  if len(parts)<2 or norm(clean(parts[0]))!=norm(address) or not re.match(r'^'+cap+r'\b',clean(parts[1])):return None
+  lat,lng=float(obj['lat']),float(obj['lng'])
+  if not (35<lat<48 and 5<lng<20):return None
+  return {'address':address,'cap':cap,'city':city,'province':province,'coord':[lat,lng]}
+ except (KeyError,ValueError,TypeError):return None
+
+def city_in_filename(city,url):
+ def slug(v):return '-'.join(re.findall(r'[a-z0-9]+',''.join(c for c in unicodedata.normalize('NFKD',v.casefold()) if not unicodedata.combining(c))))
+ return bool(slug(city)) and '-'+slug(city)+'-' in '-'+slug(Path(urlsplit(url).path).stem)+'-'
+
+def match_cover_address(raw,identity):
+ # Local named-address cover cells only. Exact city + full address/civic
+ # consecutively inside ONE bounded OCR cell, never a town-name-only match.
+ import fitz
+ from PIL import Image,ImageOps
+ city,address=norm(identity['city']),norm(identity['address'])
+ if not city or not address:return None
+ with fitz.open(stream=raw,filetype='pdf') as d:
+  page=d[0];r=page.rect
+  for x0,x1,y0,y1 in ((.185,.411,.145,.225),(.40,.68,.145,.225),(.66,.98,.145,.225),(.12,.53,.14,.29),(.50,.98,.14,.29)):
+   try:
+    rect=fitz.Rect(r.x0+r.width*x0,r.y0+r.height*y0,r.x0+r.width*x1,r.y0+r.height*y1)
+    if rect.width*5*rect.height*5>4_000_000:continue
+    pix=page.get_pixmap(matrix=fitz.Matrix(5,5),clip=rect,alpha=False)
+    im=ImageOps.grayscale(Image.frombytes('RGB',(pix.width,pix.height),pix.samples)).point(lambda p:255 if p>190 else 0)
+    buf=io.BytesIO();im.save(buf,'PNG')
+    result=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=buf.getvalue(),capture_output=True,timeout=6,check=True)
+    lines=[norm(v) for v in result.stdout.decode(errors='replace').splitlines() if norm(v)]
+    citykeys={city,city+norm(identity['province'])}
+    if not any((lines[i] in citykeys and i+1<len(lines) and lines[i+1]==address) or lines[i] in {v+address for v in citykeys} for i in range(len(lines))):continue
+    return {'method':'exact-city-civic-cell-ocr','city':identity['city'],'address':identity['address'],'cap':identity['cap'],'province':identity['province'],'documentSHA':sha(raw),'coverTextSHA':sha(result.stdout),'cell':[x0,x1,y0,y1]}
+   except (OSError,ValueError,subprocess.SubprocessError):continue
+ return None
+
+def arena_scope_metadata(scope):
+ covered=any(s.get('scopeEvidence')=='printed-cover-address' for s in scope)
+ return ('arena-official-store-covered-address' if covered else 'arena-official-store-direct','official-arena-branch-direct-or-printed-address' if covered else 'official-arena-branch-direct-pdf')
+
 def filename_period(url,today):
  name=unquote(urlsplit(url).path.rsplit('/',1)[-1]).lower()
  m=re.search(r'-(\d{1,2})(?:-('+MON+r'))?-(\d{1,2})-('+MON+r')(?=-|\.)',name)
@@ -178,22 +237,23 @@ def merge_jobs(existing,verified):
    # Older v2 exact branch evidence retained; old legacy evidence kept only if
    # refreshed directly now (otherwise leave legacy job unchanged, defer upgrade).
    if any(s['storeId'] not in current and not s.get('storeEvidenceSHA') for s in old.get('scope',[])):
-    merged={s['storeId']:s for s in old['scope']};merged.update(current);out[i]={**old,'scope':sorted(merged.values(),key=lambda x:x['storeId'])}
+    merged={s['storeId']:s for s in old['scope']};merged.update({k:v for k,v in current.items() if not v.get('scopeEvidence')});out[i]={**old,'scope':sorted(merged.values(),key=lambda x:x['storeId'])}
     continue
    for s in old.get('scope',[]):
     if s.get('storeEvidenceSHA') and s.get('flyerURL')==v['url']:current.setdefault(s['storeId'],s)
-   scope=sorted(current.values(),key=lambda x:x['storeId']);out[i]={**v,'doc':old['doc'],'scope':scope,'scopeProof':{**v['scopeProof'],'declaredStoreCount':len(scope)}}
+   scope=sorted(current.values(),key=lambda x:x['storeId']);kind,method=arena_scope_metadata(scope);out[i]={**v,'doc':old['doc'],'scope':scope,'scopeType':kind,'scopeProof':{**v['scopeProof'],'method':method,'declaredStoreCount':len(scope)}}
  return out
 def process(stores,state,today,*,fetch,cover=cover_check,local_pdfs=None,max_pages=90,max_pdfs=7,workers=4,recheck_hours=10,now=None):
  now=now or now_rome();stamp=today.isoformat();local_pdfs=local_pdfs or {};branches=state.setdefault('branches',{});documents=state.setdefault('documents',{})
  def stale(s):
   old=branches.get(s['storeId'],{});last=old.get('attemptAt',0)
+  if s['retailer']=='SUPERCONVENIENTE' and old.get('status')=='ok' and old.get('urls')==[] and 'printedAddress' not in old:return True # one bounded state migration
   return not(last and now.timestamp()-last<recheck_hours*3600 and old.get('status')=='ok')
  queue=sorted((s for s in stores if stale(s)),key=lambda s:(branches.get(s['storeId'],{}).get('attemptAt',0),s['retailer'],s['storeId']))[:max_pages]
  def check(s):
   try:
    raw=fetch(s['storeURL'],s['retailer'],'store');urls=branch_links(raw,s)
-   return s,{'status':'ok','checked':stamp,'attemptAt':now.timestamp(),'htmlSHA':sha(raw),'urls':urls,'storeURL':s['storeURL']}
+   return s,{'status':'ok','checked':stamp,'attemptAt':now.timestamp(),'htmlSHA':sha(raw),'urls':urls,'storeURL':s['storeURL'],'printedAddress':branch_printed_address(raw,s)}
   except Exception as e:return s,{'status':'failed','attemptAt':now.timestamp(),'error':type(e).__name__,'storeURL':s['storeURL']}
  with concurrent.futures.ThreadPoolExecutor(max_workers=max(1,min(4,workers))) as ex:
   for s,r in ex.map(check,queue):branches[s['storeId']]=r
@@ -208,10 +268,23 @@ def process(stores,state,today,*,fetch,cover=cover_check,local_pdfs=None,max_pag
    period=filename_period(url,today)
    if period:grouped[(s['retailer'],url,period)].append(scope_entry(s,record['checked'],record['htmlSHA'],url))
    else:pending['expired_or_unrecognized_filename']+=1
- verified=[];download_count=0;seen_sha={}
+ verified=[];download_count=0;seen_sha={};address_budget=2
  for (retailer,url,interval),scope in sorted(grouped.items(),key=lambda x:(-len(x[1]),x[0][1])):
   doc=documents.get(url,{})
-  if doc.get('checked')==stamp and doc.get('status')=='verified' and tuple(doc.get('period',[]))==interval:pass
+  # Reuse the normally downloaded verified local PDF. Only missing-link
+  # canonical branches with a fresh exact civic address and named city in
+  # the edition filename are eligible. No extra AI or guessed assignments.
+  candidates=[]
+  if retailer=='SUPERCONVENIENTE':
+   for st in stores:
+    rec=branches.get(st['storeId'],{});identity=rec.get('printedAddress')
+    if st['retailer']==retailer and rec.get('status')=='ok' and rec.get('checked')==stamp and rec.get('storeURL')==st['storeURL'] and rec.get('urls')==[] and identity and rec.get('htmlSHA') and city_in_filename(identity['city'],url):
+     candidates.append((st,rec))
+  # A single missing branch per named local document, at most two bounded
+  # OCR address checks per run. Ambiguity stays in review, never fans out.
+  candidates=sorted(candidates,key=lambda x:x[0]['storeId']) if len(candidates)==1 else []
+  candidate_signature=sha(json.dumps([[s['storeId'],r['htmlSHA'],r['printedAddress']] for s,r in candidates],sort_keys=True).encode())
+  if doc.get('checked')==stamp and doc.get('status')=='verified' and tuple(doc.get('period',[]))==interval and (not candidates or doc.get('coverCandidatesSHA')==candidate_signature or address_budget<=0):pass
   elif doc.get('status')=='failed' and now.timestamp()-doc.get('attemptAt',0)<4*3600:
    pending['pdf_retry_wait']+=1;continue
   else:
@@ -225,14 +298,27 @@ def process(stores,state,today,*,fetch,cover=cover_check,local_pdfs=None,max_pag
     if (h,interval) in seen_sha:ok,pages,method=seen_sha[(h,interval)]
     else:ok,pages,method=seen_sha.setdefault((h,interval),cover(raw,interval))
     if not ok:raise ValueError('printed cover interval unverified')
-    doc={'status':'verified','checked':stamp,'attemptAt':now.timestamp(),'period':list(interval),'sha256':h,'pages':pages,'coverMethod':method}
+    covered=[];attempted=not candidates
+    for st,rec in candidates:
+     if address_budget<=0:break
+     address_budget-=1;attempted=True
+     match=match_cover_address(raw,rec['printedAddress'])
+     if match:
+      covered.append({**scope_entry(st,stamp,rec['htmlSHA'],url),'scopeEvidence':'printed-cover-address','coverProof':match})
+    doc={'status':'verified','checked':stamp,'attemptAt':now.timestamp(),'period':list(interval),'sha256':h,'pages':pages,'coverMethod':method,'coverCandidatesSHA':candidate_signature if attempted else None,'coverAddressScopes':covered}
    except Exception as e:
     doc={'status':'failed','checked':stamp,'attemptAt':now.timestamp(),'period':list(interval),'reason':type(e).__name__};pending['pdf_or_cover_failed']+=1
    documents[url]=doc
   if doc.get('status')!='verified':continue
-  a,b=interval;scope=sorted({s['storeId']:s for s in scope}.values(),key=lambda x:x['storeId'])
-  verified.append({'doc':job_id(retailer,url,a,b,doc['sha256']),'retailer':retailer,'url':url,'start':a,'end':b,'sha256':doc['sha256'],'scope':scope,'scopeType':'arena-official-store-direct','catalogSourceURL':locator(retailer),'scopeProof':{'method':'official-arena-branch-direct-pdf','declaredStoreCount':len(scope),'printedStart':a,'printedEnd':b,'coverMethod':doc['coverMethod'],'documentSHA':doc['sha256']}})
- return verified,{'branchChecks':len(queue),'branchSuccess':sum(branches.get(s['storeId'],{}).get('status')=='ok' for s in stores),'branchFailures':sum(branches.get(s['storeId'],{}).get('status')=='failed' for s in stores),'pdfChecks':download_count,'verifiedJobs':len(verified),'pending':dict(pending),'aiCalls':0}
+  a,b=interval
+  approved={st['storeId']:rec for st,rec in candidates}
+  for entry in doc.get('coverAddressScopes',[]):
+   rec=approved.get(entry.get('storeId'));proof=entry.get('coverProof',{})
+   if rec and rec.get('htmlSHA')==entry.get('storeEvidenceSHA') and proof.get('documentSHA')==doc['sha256'] and entry.get('flyerURL')==url:scope.append(entry)
+  scope=sorted({s['storeId']:s for s in scope}.values(),key=lambda x:x['storeId'])
+  kind,scope_method=arena_scope_metadata(scope)
+  verified.append({'doc':job_id(retailer,url,a,b,doc['sha256']),'retailer':retailer,'url':url,'start':a,'end':b,'sha256':doc['sha256'],'scope':scope,'scopeType':kind,'catalogSourceURL':locator(retailer),'scopeProof':{'method':scope_method,'declaredStoreCount':len(scope),'printedStart':a,'printedEnd':b,'coverMethod':doc['coverMethod'],'documentSHA':doc['sha256']}})
+ return verified,{'branchChecks':len(queue),'branchSuccess':sum(branches.get(s['storeId'],{}).get('status')=='ok' for s in stores),'branchFailures':sum(branches.get(s['storeId'],{}).get('status')=='failed' for s in stores),'pdfChecks':download_count,'verifiedJobs':len(verified),'addressCoverChecks':2-address_budget,'pending':dict(pending),'aiCalls':0}
 def main():
  p=argparse.ArgumentParser();p.add_argument('--jobs',default='data/national-ai-jobs.json');p.add_argument('--state',default='data/arena-discovery-state.json');p.add_argument('--report',default='data/arena-discovery-report.json');p.add_argument('--date');p.add_argument('--max-pages',type=int,default=90);p.add_argument('--max-pdfs',type=int,default=7);p.add_argument('--workers',type=int,default=4);p.add_argument('--fixture-directory');p.add_argument('--fixture-pdfs');a=p.parse_args()
  t=day(a.date) if a.date else now_rome().date();assert t
@@ -258,4 +344,5 @@ def main():
  v,report=process(stores,state,t,fetch=fetch,local_pdfs=local,max_pages=max(0,min(250,a.max_pages)),max_pdfs=max(0,min(12,a.max_pdfs)),workers=a.workers)
  merged=merge_jobs(existing,v);atomic(a.jobs,merged);atomic(a.state,state);atomic(a.report,{**report,'date':t.isoformat(),'locators':meta,'jobs':[{'doc':x['doc'],'start':x['start'],'end':x['end'],'stores':len(x['scope']),'sha256':x['sha256']} for x in v]});print(json.dumps({**report,'locators':meta},ensure_ascii=False))
 if __name__=='__main__':main()
+
 

@@ -147,13 +147,16 @@ def job_valid(job,today):
     variant=job.get('scopeType')
     direct_todis=job.get('retailer')=='TODIS' and variant=='todis-official-locator-direct'
     radenza=job.get('retailer')=='COOP' and variant=='coop-radenza-official-directory'
-    arena_direct=job.get('retailer') in ('DECO','SUPERCONVENIENTE') and variant=='arena-official-store-direct'
+    arena_covered=job.get('retailer')=='SUPERCONVENIENTE' and variant=='arena-official-store-covered-address'
+    arena_direct=(job.get('retailer') in ('DECO','SUPERCONVENIENTE') and variant=='arena-official-store-direct') or arena_covered
     if variant and not (direct_todis or radenza or arena_direct):return False
     if arena_direct:
         retailer=job['retailer'];host=next(iter(HOSTS[retailer]));u=urlsplit(job['url']);proof=job.get('scopeProof');digest=job.get('sha256')
         if job.get('catalogSourceURL')!='https://'+host+'/punti-vendita/' or not re.fullmatch(r'/wp-content/uploads/volantini/[A-Za-z0-9._-]+\.pdf',u.path) or u.query or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):return False
-        if not isinstance(proof,dict) or proof.get('method')!='official-arena-branch-direct-pdf' or proof.get('declaredStoreCount')!=len(job['scope']) or proof.get('printedStart')!=job['start'] or proof.get('printedEnd')!=job['end'] or proof.get('documentSHA')!=digest or proof.get('coverMethod') not in ('pdf-text','cover-ocr'):return False
+        if not isinstance(proof,dict) or proof.get('method')!=('official-arena-branch-direct-or-printed-address' if arena_covered else 'official-arena-branch-direct-pdf') or proof.get('declaredStoreCount')!=len(job['scope']) or proof.get('printedStart')!=job['start'] or proof.get('printedEnd')!=job['end'] or proof.get('documentSHA')!=digest or proof.get('coverMethod') not in ('pdf-text','cover-ocr'):return False
         if len({v.get('storeId') for v in job['scope'] if isinstance(v,dict)})!=len(job['scope']):return False
+        if arena_covered!=any(isinstance(s,dict) and s.get('scopeEvidence')=='printed-cover-address' for s in job['scope']):return False
+        if arena_covered and not any(isinstance(s,dict) and not s.get('scopeEvidence') for s in job['scope']):return False
     if job.get('retailer') in ('TODIS','COOP'):
         proof=job.get('catalogSourceURL','');host=urlsplit(proof).hostname
         if not job.get('scopeProof'):return False
@@ -192,6 +195,15 @@ def job_valid(job,today):
             if u.scheme!='https' or u.hostname not in expected or u.port not in (None,443) or u.username or u.password or u.query or u.fragment or not code:return False
             if (retailer=='DECO' and sid!='arena-'+code.group(2)) or (retailer=='SUPERCONVENIENTE' and sid!=u.path.strip('/').split('/')[-1]):return False
             if scope.get('flyerURL')!=job['url'] or not re.fullmatch(r'[0-9a-f]{64}',str(scope.get('storeEvidenceSHA',''))):return False
+            if scope.get('scopeEvidence')=='printed-cover-address':
+                p=scope.get('coverProof')
+                if not arena_covered or not isinstance(p,dict) or set(p)!={'method','city','address','cap','province','documentSHA','coverTextSHA','cell'} or p['method']!='exact-city-civic-cell-ocr' or p['documentSHA']!=job['sha256'] or not re.fullmatch(r'[0-9a-f]{64}',str(p['coverTextSHA'])):return False
+                if not all(isinstance(p[k],str) and 1<=len(p[k])<=120 and not any(ord(ch)<32 for ch in p[k]) for k in ('city','address')) or not re.fullmatch(r'\d{5}',str(p['cap'])) or not re.fullmatch(r'[A-Z]{2}',str(p['province'])) or not re.search(r'[, ]\s*\d+[A-Za-z]?$',p['address']):return False
+                cell=p['cell']
+                if not isinstance(cell,list) or len(cell)!=4 or not all(type(v) in (int,float) and 0<=v<=1 for v in cell) or not (cell[0]<cell[1] and cell[2]<cell[3]):return False
+                from arena_discovery import city_in_filename
+                if not city_in_filename(p['city'],job['url']):return False
+            elif scope.get('scopeEvidence') or scope.get('coverProof'):return False
         elif direct_todis:
             if not re.fullmatch(r'todis-\d+',sid) or scope.get('storeURL')!='https://www.todis.it/negozi-e-volantini/':return False
             u=urlsplit(scope.get('campaignURL',''))
@@ -397,6 +409,7 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
         results.append(dict(doc=doc,url=j['url'],start=j['start'],end=j['end'],sha256=digest,scope=j['scope'],rows=rows,reviewRequired=True,status=state[doc]['status'],pagesRead=audit['pagesProcessed'],pagesTotal=n,batchesRead=len(keys),batchesTotal=(n+4)//5,batchesComplete=batches_complete,coverage=audit,catalogSourceURL=j.get('catalogSourceURL',j['url']),scopeProof=j.get('scopeProof'),reusedExactRevisionBatches=state[doc].get('reusedExactRevisionBatches',0),reusedExactRevisionPages=state[doc].get('reusedExactRevisionPages',0)))
     persist(cache)
     return {'version':1,'updated':today_str,'dailyBatchesUsed':s['dailyBatchesUsed'],'reviewRequired':True,'jobs':results},remain
+
 
 
 
