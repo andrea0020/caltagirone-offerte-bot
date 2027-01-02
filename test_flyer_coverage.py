@@ -28,6 +28,18 @@ def row(price,page,brand='Marca',name='Prodotto'):
     return dict(name=name,brand=brand,detail='',format='500 g',condition='',category='DISPENSA',price=price,page=page,start='2026-12-28',end='2027-01-03',photo=None)
 
 class Coverage(unittest.TestCase):
+    def test_sprint_expands_only_local_ocr_budget(self):
+        from unittest.mock import patch
+        for sprint,pages,seconds,cap in [(True,60,180,450),(False,24,100,100)]:
+            with patch.object(national_scan,'PREPARATION_SPRINT_ACTIVE',sprint):
+                b=national_scan.coverage_ocr_budget()
+                self.assertEqual(b.remaining,pages)
+                self.assertGreater(b.deadline-b.clock(),seconds-1)
+                self.assertLessEqual(b.deadline-b.clock(),seconds)
+                self.assertEqual(national_scan.daily_cap(),cap)
+                self.assertTrue(all(b.take() for _ in range(pages)))
+                self.assertFalse(b.take())
+
     def test_date_window_cross_year_and_mixed(self):
         p=(date(2026,12,28),date(2027,1,6))
         w=page_date_windows('Da lunedì 28/12 al 6/01\nDa mercoledì 30/12 al 3/01\nDa lunedì 4/01',p)

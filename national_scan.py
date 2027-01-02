@@ -85,6 +85,12 @@ PREPARATION_SPRINT_ACTIVE = True
 def daily_cap(now=None):
     return 450 if PREPARATION_SPRINT_ACTIVE else 100
 
+def coverage_ocr_budget():
+    """Bounded local CPU only; AI quota, pacing and retries stay unchanged."""
+    if PREPARATION_SPRINT_ACTIVE:
+        return OCRBudget(max_pages=60,max_seconds=180)
+    return OCRBudget(max_pages=24,max_seconds=100)
+
 def scheduler(cache,today,quota=None):
     s=cache.setdefault('_scheduler_v1',{})
     stamp=quota or today.isoformat()
@@ -354,7 +360,7 @@ def run_national(cache,client,jobs,budget,*,today,download_fn=download_national,
         if not progress:break
     # Independent page evidence, using only existing PDF bytes and a bounded local OCR budget.
     # A returned five-page batch is not evidence that every page/product was captured.
-    ocr_budget=OCRBudget(max_pages=24,max_seconds=100)
+    ocr_budget=coverage_ocr_budget()
     retry_budget=min(4,remain)
     for doc,(j,raw,digest,pdf,n,e) in run.items():
         batches=e['nationalBatches']
